@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=sonyctl
+GenericName=Sony Headphones
+Comment=Monitor and control your Sony WH-1000XM6 headphones
+Exec=sonyctl-app
+Icon=audio-headset-bluetooth
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=sony;bluetooth;headphones;anc;ambient;noise;wh1000xm6;
+StartupNotify=true
+StartupWMClass=io.sevsev9.SonyCtl

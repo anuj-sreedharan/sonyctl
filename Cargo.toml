@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sonyctl-core",
+    "crates/sonyctl-cli",
+    "crates/sonyctl-app",
+    "crates/sonyctl-mdr",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "MIT"
+
+[workspace.dependencies]
+# Shared by every crate.
+anyhow = "1"
+async-channel = "2"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "process", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zbus = { version = "5", features = ["tokio"] }
+zvariant = "5"
+
+# Internal members.
+sonyctl-core = { path = "crates/sonyctl-core", version = "0.1.0" }
+sonyctl-mdr = { path = "crates/sonyctl-mdr", version = "0.1.0" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+# Faster incrementals.
+debug = 1

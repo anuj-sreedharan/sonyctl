@@ -1,0 +1,24 @@
+[package]
+name = "sonyctl-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "CLI front-end for sonyctl-core."
+
+[[bin]]
+name = "sonyctl"
+path = "src/main.rs"
+
+[dependencies]
+sonyctl-core = { workspace = true }
+anyhow.workspace = true
+clap.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+futures-util.workspace = true
+zvariant.workspace = true

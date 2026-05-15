@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+*.swp
+*.swo
+.vscode/
+.idea/
+.claude/
+
+# Bluetooth HCI snoop captures and Android bugreport zips. Procedure to
+# regenerate is in docs/MDR_PROBE_RESULTS.md §8.
+/captures/

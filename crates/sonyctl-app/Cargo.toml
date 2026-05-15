@@ -1,0 +1,31 @@
+[package]
+name = "sonyctl-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "GTK4 desktop app for sonyctl."
+
+[[bin]]
+name = "sonyctl-app"
+path = "src/main.rs"
+
+[dependencies]
+sonyctl-core = { workspace = true }
+sonyctl-mdr = { workspace = true }
+anyhow.workspace = true
+async-channel.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# GTK4 with v4_6 to match Pop!_OS 22.04 (GTK 4.6.9). No libadwaita — host
+# system has libadwaita 1.1, older than what current libadwaita-rs targets.
+# Plain GTK4 + Adwaita CSS still looks native on GNOME.
+gtk4 = { version = "0.7", features = ["v4_6"] }
+glib = "0.18"
+
+# StatusNotifierItem (system tray on GNOME via the AppIndicator extension,
+# native on KDE).
+ksni = "0.2"
