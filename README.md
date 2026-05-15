@@ -36,6 +36,23 @@ cargo build --release
 - PipeWire + WirePlumber 0.5+ with the native HFP/HSP backend.
 - The headset must be paired and trusted in BlueZ before first run.
 
+## Legal / trademark notice
+
+sonyctl is an unofficial open-source project and is not affiliated with,
+endorsed by, sponsored by, or supported by Sony.
+
+Sony, WH-1000XM, and related product names are trademarks of their
+respective owners. Product names are used only to describe compatibility.
+
+This project does not contain Sony firmware, Sony application code,
+Sony assets, or proprietary Sony documentation.
+
+## Safety notice
+
+This software is provided as-is. Some commands may change headset settings.
+Use it only with devices you own or are authorized to control. Firmware
+updates may change behavior. Use at your own risk.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
