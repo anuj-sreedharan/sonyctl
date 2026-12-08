@@ -87,16 +87,8 @@ fn main() -> Result<()> {
                 Ok((f, used)) => {
                     print_frame(&f, &raw);
                     frames += 1;
-                    if cli.ack {
-                        // Send our ACK with the headset's seq echoed back.
-                        // The MDR ACK is data_type=0x01, payload=[].
-                        let ack = Frame {
-                            data_type: 0x01,
-                            seq: f.seq,
-                            payload: vec![],
-                        };
-                        let abytes = ack.encode();
-                        let _ = s.write_all(&abytes);
+                    if cli.ack && f.data_type != 0x01 {
+                        let _ = s.write_all(&Frame::ack(&f).encode());
                     }
                     accum.drain(..used);
                 }

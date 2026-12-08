@@ -129,6 +129,9 @@ fn drain_for(s: &mut RfcommStream, dur: Duration) -> Result<()> {
                         hex::encode(&f.payload),
                     );
                     let _ = std::io::stdout().flush();
+                    if f.data_type != 0x01 {
+                        s.write_all(&Frame::ack(&f).encode()).context("write ACK")?;
+                    }
                     accum.drain(..used);
                 }
                 Err(FrameError::Short(_)) => break,
