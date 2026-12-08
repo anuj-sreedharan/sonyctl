@@ -91,9 +91,15 @@ sonyctl anc --mac AA:BB:CC:DD:EE:FF ambient --level 12 --voice on
 sonyctl eq --mac AA:BB:CC:DD:EE:FF                       # show preset and bands
 sonyctl eq --mac AA:BB:CC:DD:EE:FF clear
 sonyctl eq --mac AA:BB:CC:DD:EE:FF "custom 1" --bands=4,3,0,0,-1,0,0,1,2,2
+sonyctl eq --mac AA:BB:CC:DD:EE:FF custom --autoeq harman
 ```
 
-`--bands` overwrites the curve stored in that custom preset; factory presets
+`--autoeq` also accepts `harman-bass`, `harman-light`, `neutral`,
+`harman-super-review`, `harman-average`, or an AutoEq `FixedBandEQ.txt` path.
+In the macOS app, use Equalizer → AutoEq. See [`docs/AUTOEQ.md`](docs/AUTOEQ.md)
+for how the profiles were made and their limits.
+
+`--bands` and `--autoeq` overwrite the curve stored in that custom preset; factory presets
 cannot be changed. Ambient options apply only while ambient sound is on.
 
 The headset accepts one control session at a time. If its controls are reported

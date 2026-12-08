@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use clap::{Args, ValueEnum};
 use sonyctl_core::error::validate_mac;
+use sonyctl_mdr::autoeq;
 use sonyctl_mdr::commands::{AncMode, NcasmState, Session, MDR_RFCOMM_CHANNEL};
 use sonyctl_mdr::eq::{EqCapability, EqState};
 
@@ -51,6 +52,20 @@ pub struct EqArgs {
         allow_hyphen_values = true
     )]
     bands: Option<Vec<i8>>,
+    /// Store an AutoEq curve in the custom preset: harman, harman-bass,
+    /// harman-light, neutral, harman-super-review, harman-average, or the path
+    /// of an AutoEq FixedBandEQ.txt file.
+    #[arg(long, requires = "preset", conflicts_with = "bands")]
+    autoeq: Option<String>,
+}
+
+fn autoeq_bands(value: &str) -> Result<Vec<i8>> {
+    if let Some(profile) = autoeq::PROFILES.iter().find(|p| p.id == value) {
+        return Ok(profile.bands.to_vec());
+    }
+    let text = std::fs::read_to_string(value)
+        .with_context(|| format!("{value:?} is not a built-in AutoEq profile or readable file"))?;
+    Ok(autoeq::parse(&text)?.to_vec())
 }
 
 fn open(mac: &str) -> Result<Session> {
@@ -101,6 +116,10 @@ pub fn anc(args: AncArgs) -> Result<()> {
 }
 
 pub fn eq(args: EqArgs) -> Result<()> {
+    let bands = match &args.autoeq {
+        Some(value) => Some(autoeq_bands(value)?),
+        None => args.bands,
+    };
     let mut session = open(&args.mac)?;
     let capability = session.eq_capability()?;
     let state = match &args.preset {
@@ -116,7 +135,13 @@ pub fn eq(args: EqArgs) -> Result<()> {
                         names(&capability)
                     )
                 })?;
-            session.set_eq(&capability, preset, args.bands.as_deref())?
+            if bands.is_some() && preset.is_custom() {
+                // Show what is about to be overwritten so it can be restored.
+                let old = session.set_eq(&capability, preset, None)?.bands;
+                let old: Vec<String> = old.iter().map(ToString::to_string).collect();
+                println!("Replacing: --bands={}", old.join(","));
+            }
+            session.set_eq(&capability, preset, bands.as_deref())?
         }
     };
     print_eq(&capability, &state);
@@ -139,6 +164,14 @@ fn print_eq(capability: &EqCapability, state: &EqState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoeq_accepts_built_in_ids_and_rejects_unknown_names() {
+        for profile in autoeq::PROFILES {
+            assert_eq!(autoeq_bands(profile.id).unwrap(), profile.bands);
+        }
+        assert!(autoeq_bands("no-such-profile").is_err());
+    }
 
     #[test]
     fn options_change_only_what_was_asked_for() {
