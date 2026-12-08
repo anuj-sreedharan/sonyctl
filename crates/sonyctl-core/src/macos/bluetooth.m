@@ -3,6 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+// NSNumber must be constructed explicitly as BOOL: Objective-C comparisons
+// and some IOBluetooth boolean types otherwise box as JSON integers.
+static NSDictionary *device_record(NSString *address, NSString *name, BOOL connected, BOOL audio) {
+    return @{
+        @"address": [address stringByReplacingOccurrencesOfString:@"-" withString:@":"],
+        @"name": name ?: @"Headset",
+        @"connected": [NSNumber numberWithBool:connected],
+        @"audio": [NSNumber numberWithBool:audio]
+    };
+}
+
 // The caller owns the returned UTF-8 string and releases it with sonyctl_free.
 char *sonyctl_devices(void) {
     @autoreleasepool {
@@ -10,12 +21,8 @@ char *sonyctl_devices(void) {
         for (IOBluetoothDevice *device in [IOBluetoothDevice pairedDevices]) {
             NSString *address = device.addressString;
             if (!address) continue;
-            [devices addObject:@{
-                @"address": [address stringByReplacingOccurrencesOfString:@"-" withString:@":"],
-                @"name": device.name ?: @"Headset",
-                @"connected": @([device isConnected]),
-                @"audio": @(device.deviceClassMajor == 4)
-            }];
+            [devices addObject:device_record(address, device.name,
+                                             [device isConnected], device.deviceClassMajor == 4)];
         }
         NSData *data = [NSJSONSerialization dataWithJSONObject:devices options:0 error:nil];
         if (!data) return NULL;
