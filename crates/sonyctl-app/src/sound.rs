@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use sonyctl_mdr::commands::{NcasmState, Session, SessionError, MDR_RFCOMM_CHANNEL};
+use sonyctl_mdr::dsee::Dsee;
 use sonyctl_mdr::eq::{EqCapability, EqPreset, EqState};
 use sonyctl_mdr::multipoint::Device;
 
@@ -24,6 +25,8 @@ pub enum Command {
     /// Play audio from the connected device with this address.
     #[cfg(target_os = "macos")]
     SwitchDevice(String),
+    #[cfg(target_os = "macos")]
+    SetDsee(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +34,8 @@ pub struct SoundState {
     pub ncasm: NcasmState,
     /// None if the headset has no supported equalizer.
     pub eq: Option<(EqCapability, EqState)>,
+    /// None if the headset does not support DSEE.
+    pub dsee: Option<Dsee>,
     pub codec: Option<&'static str>,
     /// Devices currently connected to the headset.
     pub devices: Vec<Device>,
@@ -71,6 +76,8 @@ struct Link {
     /// Cleared if the headset does not answer codec and device queries, so
     /// that later commands do not wait for them again.
     multipoint: bool,
+    /// Likewise for DSEE queries.
+    dsee: bool,
 }
 
 impl Link {
@@ -86,6 +93,7 @@ impl Link {
             capability,
             replaced: None,
             multipoint: true,
+            dsee: true,
         })
     }
 
@@ -109,6 +117,8 @@ impl Link {
                     .map(drop)
             }
             #[cfg(target_os = "macos")]
+            (Command::SetDsee(enabled), _) => self.session.set_dsee(*enabled),
+            #[cfg(target_os = "macos")]
             (Command::SwitchDevice(address), _) => {
                 let devices = self.session.devices()?;
                 match devices
@@ -129,6 +139,14 @@ impl Link {
             Some(capability) => Some((capability.clone(), self.session.get_eq(capability)?)),
             None => None,
         };
+        let dsee = match self.dsee.then(|| self.session.dsee()).transpose() {
+            Ok(dsee) => dsee,
+            Err(e @ SessionError::Io(_)) => return Err(e),
+            Err(_) => {
+                self.dsee = false;
+                None
+            }
+        };
         let (codec, devices) = match self.connections() {
             Ok(connections) => connections,
             Err(e @ SessionError::Io(_)) => return Err(e),
@@ -140,6 +158,7 @@ impl Link {
         Ok(SoundState {
             ncasm,
             eq,
+            dsee,
             codec,
             devices,
         })

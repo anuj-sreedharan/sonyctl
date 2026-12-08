@@ -39,6 +39,7 @@ static NSTextField *caption(NSString *text, NSRect frame, NSView *parent) {
 @property NSTextField *eqHint;
 @property NSArray<NSSlider *> *bandSliders;
 @property NSArray<NSTextField *> *bandLabels;
+@property NSMenuItem *dseeItem;
 @property NSMenuItem *codecItem;
 @property NSMenuItem *sourceItem;
 @property NSArray *builtDevices;
@@ -122,6 +123,7 @@ static NSDictionary *pendingUpdate;
     self.eqItem.enabled = YES;
     self.eqItem.submenu = [NSMenu new];
     self.eqItem.submenu.autoenablesItems = NO;
+    self.dseeItem = [self item:@"DSEE" icon:@[@"waveform.badge.plus", @"waveform.path.badge.plus"] action:@selector(toggleDsee:) menu:menu];
     self.soundItems = [menu.itemArray subarrayWithRange:NSMakeRange(first, menu.numberOfItems - first)];
 }
 - (NSView *)levelView {
@@ -137,7 +139,22 @@ static NSDictionary *pendingUpdate;
     return view;
 }
 
-#pragma mark Devices
+#pragma mark DSEE and devices
+
+- (void)showDsee {
+    NSDictionary *dsee = self.sound[@"dsee"];
+    self.dseeItem.hidden = ![dsee isKindOfClass:[NSDictionary class]];
+    if (self.dseeItem.hidden) return;
+    BOOL enabled = [dsee[@"enabled"] boolValue];
+    // The headset skips DSEE for some audio even when it is switched on.
+    BOOL idle = enabled && ![dsee[@"active"] boolValue];
+    self.dseeItem.title = idle ? [dsee[@"name"] stringByAppendingString:@" (not active)"] : dsee[@"name"];
+    self.dseeItem.state = enabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.dseeItem.enabled = [dsee[@"available"] boolValue];
+}
+- (void)toggleDsee:(NSMenuItem *)sender {
+    send_action(@{@"action": @"dsee", @"enabled": [NSNumber numberWithBool:sender.state == NSControlStateValueOff]});
+}
 
 // Connected devices only: the headset cannot play from the others.
 - (void)showDevices {
@@ -365,6 +382,7 @@ static NSDictionary *pendingUpdate;
     if (sound && self.editing) return;
     for (NSMenuItem *item in self.soundItems) item.hidden = !sound;
     if (!sound) return;
+    [self showDsee];
     [self showDevices];
     for (NSMenuItem *item in self.modeItems)
         item.state = [item.representedObject isEqual:sound[@"mode"]] ? NSControlStateValueOn : NSControlStateValueOff;

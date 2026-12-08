@@ -52,6 +52,9 @@ enum Action {
     Switch {
         address: String,
     },
+    Dsee {
+        enabled: bool,
+    },
     /// Parse an AutoEq file and return its bands to the menu.
     Import {
         path: PathBuf,
@@ -96,6 +99,7 @@ impl Action {
             }),
             Self::Preset { id } => Command::SelectPreset(EqPreset(*id)),
             Self::Bands { id, bands } => Command::SetBands(EqPreset(*id), bands.clone()),
+            Self::Dsee { enabled } => Command::SetDsee(*enabled),
             Self::Switch { address } => Command::SwitchDevice(address.clone()),
             Self::Replace { id, bands } => Command::ReplaceBands(EqPreset(*id), bands.clone()),
         })
@@ -142,6 +146,12 @@ fn sound_json(state: &SoundState) -> Value {
         "level": state.ncasm.ambient_level,
         "voice": state.ncasm.voice_passthrough,
         "auto": state.ncasm.auto_ambient,
+        "dsee": state.dsee.map(|d| json!({
+            "name": d.name,
+            "available": d.available,
+            "enabled": d.enabled,
+            "active": d.active,
+        })),
         "codec": state.codec,
         "devices": state.devices.iter()
             .map(|d| json!({
