@@ -14,5 +14,6 @@
 //! survives unchanged on XM6 is exactly what `bin/mdr_probe.rs` answers.
 
 pub mod commands;
+pub mod eq;
 pub mod frame;
 pub mod rfcomm;

@@ -4,7 +4,8 @@
 //! counter: each ACK from the headset carries the seq to use next.
 //!
 //! This module has `get_ncasm` / `set_ncasm` (ANC + Ambient Sound + voice
-//! passthrough + ambient level + auto ambient). NCASM was decoded from an
+//! passthrough + ambient level + auto ambient); `crate::eq` adds the
+//! equalizer. NCASM was decoded from an
 //! Android btsnoop capture of the official Sony Sound Connect app on
 //! 2026-05-02 — see `docs/MDR_PROBE_RESULTS.md` §6.
 
@@ -121,6 +122,8 @@ pub enum SessionError {
     Io(#[from] io::Error),
     #[error("ncasm: {0}")]
     Ncasm(#[from] NcasmError),
+    #[error(transparent)]
+    Eq(#[from] crate::eq::EqError),
     #[error("timeout waiting for {what}")]
     Timeout { what: &'static str },
 }
@@ -211,6 +214,17 @@ impl Session {
             what,
         )
         .map(|f| f.payload)
+    }
+
+    /// Send `payload` and wait only until the headset acknowledges it.
+    pub(crate) fn send(&mut self, payload: &[u8], what: &'static str) -> Result<(), SessionError> {
+        self.request(
+            payload,
+            |f| f.data_type == DT_ACK,
+            Duration::from_millis(2000),
+            what,
+        )
+        .map(drop)
     }
 
     pub fn get_ncasm(&mut self) -> Result<NcasmState, SessionError> {
