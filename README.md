@@ -6,9 +6,10 @@ headphones (and similar Bluetooth headsets).
 ## What you get
 
 - `sonyctl` (CLI) — `probe`, `watch`, `list`, `explain`, `connect`,
-  `disconnect`, `set-profile`.
+  `disconnect`, `set-profile`, `anc`, `eq`.
 - `sonyctl-app` — GTK4 desktop on Linux; native AppKit menu bar app on macOS.
-  Battery, connection status, and connect/disconnect controls.
+  Battery, connection status, connect/disconnect, noise control, and
+  equalizer.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design.
 
@@ -70,15 +71,34 @@ changing permission. Reverse installation with `bash packaging/uninstall.sh`.
 | Battery | When published by Linux Bluetooth stack | When reported by `system_profiler` or `pmset -g accps` |
 | Manual profile / codec switching | PipeWire | Managed automatically by macOS; command reports unsupported |
 | Desktop app | GTK4 and StatusNotifierItem tray | Native menu bar app |
-| Experimental MDR RFCOMM commands | Linux research tools | Unsupported; decoder remains usable |
+| Noise cancelling, ambient sound, equalizer (WH-1000XM6) | MDR over BlueZ RFCOMM | MDR over IOBluetooth RFCOMM |
 
 macOS monitoring polls (20 seconds by default). If Bluetooth access stalls,
 sonyctl reports a timeout; check Bluetooth permissions and restart the app
 after resolving the system service or permission issue. Battery reporting depends
 on the headset and macOS; missing battery data is shown as unavailable,
 never as 0%. Linux-only snapshot fields such as PipeWire codec and BlueZ
-trust remain unset on macOS. ANC/EQ and other Sony vendor controls are not
-part of the macOS implementation.
+trust remain unset on macOS.
+
+## Noise control and equalizer
+
+Verified on the WH-1000XM6; other models may use different commands.
+
+```bash
+sonyctl anc --mac AA:BB:CC:DD:EE:FF                      # show current state
+sonyctl anc --mac AA:BB:CC:DD:EE:FF nc                   # or: ambient, off
+sonyctl anc --mac AA:BB:CC:DD:EE:FF ambient --level 12 --voice on
+sonyctl eq --mac AA:BB:CC:DD:EE:FF                       # show preset and bands
+sonyctl eq --mac AA:BB:CC:DD:EE:FF clear
+sonyctl eq --mac AA:BB:CC:DD:EE:FF "custom 1" --bands=4,3,0,0,-1,0,0,1,2,2
+```
+
+`--bands` overwrites the curve stored in that custom preset; factory presets
+cannot be changed. Ambient options apply only while ambient sound is on.
+
+The headset accepts one control session at a time. If its controls are reported
+as busy, end any call or close Sound Connect on your phone. The desktop app
+releases its session after 10 seconds without use.
 
 ## Legal / trademark notice
 

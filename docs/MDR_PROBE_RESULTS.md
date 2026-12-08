@@ -18,6 +18,8 @@
   be sent with `seq=1` (since the server's ACK was `seq=1`); subsequent
   commands toggle. Frames sent with the wrong seq are silently dropped —
   this trapped us early. `mdr-send --seq 0x01` is the workaround.
+  An ACK carries the sequence number expected next, in both directions, so
+  our ACKs must also flip the received bit.
 
 ## 2. Verified data_type values
 
@@ -48,8 +50,9 @@ reply `[CMD+1, 0x02, …]`.
 
 Every command we send is also acknowledged with a separate
 `data_type=0x01` empty-payload ACK, sent before the data response.
-The headset re-sends the data response a few times (we observed 3×) —
-plausibly its way of compensating for RFCOMM packet loss.
+The headset re-sends a data frame about every 750 ms until it receives a
+correct ACK. (The 3× repeats seen originally were caused by our ACKs echoing
+the sequence number instead of flipping it.)
 
 ## 4. Confirmed GET opcodes (with `data_type=0x0c, seq=1, payload=[CMD, 0x02]`)
 
@@ -111,7 +114,7 @@ NCASM frames travel on `data_type=0x0c`. The 9-byte payload is:
 | V | 5 | `1` / `0` | Voice Passthrough / Focus on Voice |
 | L | 6 | `0x01..0x14` | ambient sound level (1..20) |
 | A | 7 | `1` / `0` | Auto Ambient Sound (adaptive control) |
-| reserved | 8 | `0x00` | always zero |
+| sensitivity | 8 | `0x00` | auto-ambient sensitivity; `0x00` in every capture (see §12) |
 
 Practical mappings (use `P=1` for explicit user actions):
 
@@ -215,3 +218,31 @@ placeholder becomes a real row group:
 …served by a single `tokio` task that holds the RFCOMM channel open and
 proxies SET/GET calls. The control crate (`sonyctl-control` or merged
 into `sonyctl-mdr`) gets the `set_*` / `get_*` methods.
+
+## 11. Equalizer — decoded (2026-12-08)
+
+The XM6 uses EQEBB with sub-byte `0x04` (`PRESET_EQ_AND_ERRORCODE`) on
+`data_type=0x0c`. Captured live:
+
+| request | reply | meaning |
+|---|---|---|
+| `50 04 00` | `51 04 0a 0d 09 (id, name length, name)×9` | 10 bands, 13 steps, 9 presets (names are empty) |
+| `5a 04` | `5b 04 0a (01, Hz u16 BE)×10` | 31, 63, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz |
+| `52 04` | `53 04 E n reasons…` | `E=0` available; reason 0 = call, 1 = demo, 2 = listening mode |
+| `56 04` | `57 04 preset 0a band×10` | current state; band byte = level + 6, level −6..+6 |
+| `58 04 preset 00` | `59 04 …` notify | select a preset |
+| `58 04 preset 0a band×10` | ACK only if the preset is already active | store bands in a custom slot |
+
+Presets: `00` Off, `30` Heavy, `31` Clear, `32` Hard, `33` Soft, `20` Game,
+`a0` Custom, `a1` Custom 1, `a2` Custom 2. Because band changes within the
+active preset are not announced, read the state back to confirm a write.
+
+The reason codes come from public protocol notes and have not been observed
+live.
+
+## 12. NCASM and session notes (2026-12-08)
+
+- The last NCASM byte is the auto-ambient sensitivity; preserve it on writes.
+- Ambient level, voice, and auto are ignored while the mode is Off.
+- Only one MDR session is accepted at a time. While a phone holds it, or during
+  a call, the headset refuses channel 9 or leaves the request unanswered.

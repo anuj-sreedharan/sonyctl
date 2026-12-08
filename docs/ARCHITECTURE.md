@@ -13,13 +13,13 @@
   engineering).
 - One CLI binary (`sonyctl`) and one desktop app binary (`sonyctl-app`),
   sharing a single core library.
+- "Tier B" Sony controls for the WH-1000XM6 — noise control and equalizer —
+  over the reverse-engineered MDR protocol in `sonyctl-mdr`.
 - D-Bus event-driven (no polling) where supported by the underlying API.
 
 ## Non-goals (deliberately deferred)
 
-- "Tier B" Sony controls (ANC mode, ambient sound level, EQ, multipoint,
-  button mapping). These require reverse-engineering the Sony control
-  protocol on the WH-1000XM6 SDP UUIDs. Tracked as a separate spike.
+- Other Sony controls (multipoint, button mapping, listening modes).
 - Cross-distro support beyond systemd + PipeWire + BlueZ-experimental.
 - Multiple devices managed concurrently. The CLI/app are scoped to one MAC.
 - `libadwaita` widgets — the host system has libadwaita 1.1 which is older
@@ -250,8 +250,19 @@ signature. Distribution signing and notarization are separate from this local
 installation workflow.
 
 macOS does not expose the Linux profile/codec control surface. Those operations
-return `Unsupported`; experimental Linux RFCOMM transport does likewise.
-Portable MDR frame encoding/decoding remains available on both platforms.
+return `Unsupported`.
+
+## Sony sound controls
+
+The headset accepts one MDR session at a time, so both desktop apps send
+commands to a single worker thread (`sonyctl-app/src/sound.rs`) that owns it.
+The worker reads back the full state after every command and closes the session
+after 10 idle seconds so a phone can connect. State refreshes on connection and
+whenever the macOS menu opens.
+
+IOBluetooth delivers RFCOMM callbacks only on the main thread. The macOS
+transport waits on a condition when called from the worker, and pumps the main
+run loop when called from a command-line tool.
 
 CI builds and tests the workspace on Linux, Apple Silicon macOS, and Intel
 macOS. It does not assert physical device access on hosted runners.
