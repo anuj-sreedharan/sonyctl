@@ -1,28 +1,33 @@
 #!/usr/bin/env bash
-# Install sonyctl-app for the current user:
-#   1. cargo install the GUI binary to ~/.cargo/bin/sonyctl-app
-#   2. drop the .desktop file into ~/.local/share/applications/
-#   3. refresh the desktop database so GNOME's Activities search finds it
-#
+# Install for the current user: macOS app bundle + CLI, or Linux desktop app.
 # Reversible with packaging/uninstall.sh.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-
-echo "→ cargo install sonyctl-app from $REPO_ROOT"
-cargo install --path "$REPO_ROOT/crates/sonyctl-app" --locked
-
-echo "→ install desktop entry to $APPS_DIR"
-mkdir -p "$APPS_DIR"
-install -m 0644 "$REPO_ROOT/packaging/sonyctl-app.desktop" \
-    "$APPS_DIR/sonyctl-app.desktop"
-
-if command -v update-desktop-database >/dev/null 2>&1; then
-    echo "→ update-desktop-database"
-    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
-fi
-
-echo
-echo "Installed. Press Super and search for 'sonyctl' or 'sony' to launch."
+case "$(uname -s)" in
+    Darwin)
+        APP_DIR="$HOME/Applications/sonyctl.app"
+        INSTALL_ROOT="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}"
+        echo "→ build sonyctl CLI and native macOS app"
+        cargo install --path "$REPO_ROOT/crates/sonyctl-cli" --locked --root "$INSTALL_ROOT"
+        cargo install --path "$REPO_ROOT/crates/sonyctl-app" --locked --root "$INSTALL_ROOT"
+        mkdir -p "$APP_DIR/Contents/MacOS"
+        install -m 0755 "$INSTALL_ROOT/bin/sonyctl-app" "$APP_DIR/Contents/MacOS/sonyctl-app"
+        install -m 0644 "$REPO_ROOT/packaging/macos/Info.plist" "$APP_DIR/Contents/Info.plist"
+        codesign --force --sign - "$APP_DIR"
+        echo "Installed to $APP_DIR. Open it from Finder to start the menu bar app."
+        ;;
+    Linux)
+        APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+        echo "→ cargo install sonyctl-app from $REPO_ROOT"
+        cargo install --path "$REPO_ROOT/crates/sonyctl-app" --locked
+        mkdir -p "$APPS_DIR"
+        install -m 0644 "$REPO_ROOT/packaging/sonyctl-app.desktop" "$APPS_DIR/sonyctl-app.desktop"
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+        fi
+        echo "Installed. Search for 'sonyctl' in your application launcher."
+        ;;
+    *) echo "Unsupported operating system: $(uname -s)" >&2; exit 1 ;;
+esac

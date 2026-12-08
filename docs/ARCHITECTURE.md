@@ -1,8 +1,8 @@
 # sonyctl — Architecture
 
 > Greenfield Rust workspace for monitoring & controlling the Sony WH-1000XM6
-> (and similar Bluetooth headsets) on Linux. Pop!_OS 22.04 / GNOME, with a
-> path to Pop!_OS COSMIC later.
+> (and similar Bluetooth headsets) on Linux and macOS. Linux uses BlueZ,
+> UPower, PipeWire and GTK4; macOS uses IOBluetooth and AppKit.
 
 ## Goals (in scope)
 
@@ -26,9 +26,8 @@
   than what current `libadwaita-rs` releases target. Plain `gtk4-rs` is used.
   Re-introducing libadwaita is a single dependency upgrade away once the
   baseline GNOME version moves.
-- An automated test suite. The MVP relies on `cargo check` + manual probing
-  against the live BlueZ stack. Test traits + fakes are hooks left in the
-  design; populating them is Phase 2.
+- Automated physical-headset testing. Unit tests cover parsing and validation;
+  hardware behavior still requires manual verification.
 
 ## Workspace layout
 
@@ -229,3 +228,26 @@ GNOME volume widget. We don't replicate it.
 - PipeWire stream auto-switching can fight a manual profile switch when an
   application is actively streaming to the bluez sink. The control layer
   detects this (post-switch state mismatch) and surfaces a hint.
+
+## macOS backend and desktop
+
+Target-specific dependencies keep GTK, D-Bus and Linux RFCOMM out of macOS
+builds. The public `Watcher` interface is shared; macOS selects a separate
+implementation and polls at a configurable interval. A native Objective-C
+bridge links Apple's IOBluetooth framework for paired-device discovery and
+connection control. `system_profiler SPBluetoothDataType -json` supplies
+battery observations when available. Backend errors remain visible in the
+snapshot, and battery diagnosis uses macOS-specific guidance.
+
+The macOS desktop links AppKit directly. Its menu runs on the main thread;
+Rust performs monitoring and controls off the UI thread. The install script
+creates a menu bar app bundle with Bluetooth usage descriptions and an ad-hoc
+signature. Distribution signing and notarization are separate from this local
+installation workflow.
+
+macOS does not expose the Linux profile/codec control surface. Those operations
+return `Unsupported`; experimental Linux RFCOMM transport does likewise.
+Portable MDR frame encoding/decoding remains available on both platforms.
+
+CI builds and tests the workspace on Linux, Apple Silicon macOS, and Intel
+macOS. It does not assert physical device access on hosted runners.
