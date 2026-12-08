@@ -236,7 +236,11 @@ builds. The public `Watcher` interface is shared; macOS selects a separate
 implementation and polls at a configurable interval. A native Objective-C
 bridge links Apple's IOBluetooth framework for paired-device discovery and
 connection control. `system_profiler SPBluetoothDataType -json` supplies
-battery observations when available. Backend errors remain visible in the
+battery observations when available. Accessory power readings from `pmset -g accps`
+provide a fallback when Bluetooth System Information omits battery data. Because
+`pmset` identifies devices by name, this fallback requires a connected device, a
+unique name in the paired inventory, and a single matching present power source.
+Backend errors remain visible in the
 snapshot, and battery diagnosis uses macOS-specific guidance.
 
 The macOS desktop links AppKit directly. Its menu runs on the main thread;

@@ -67,7 +67,7 @@ changing permission. Reverse installation with `bash packaging/uninstall.sh`.
 |---|---|---|
 | List, probe, watch, explain | BlueZ / UPower / PipeWire | IOBluetooth / System Information |
 | Connect / disconnect | BlueZ | IOBluetooth |
-| Battery | When published by Linux Bluetooth stack | When reported by `system_profiler` |
+| Battery | When published by Linux Bluetooth stack | When reported by `system_profiler` or `pmset -g accps` |
 | Manual profile / codec switching | PipeWire | Managed automatically by macOS; command reports unsupported |
 | Desktop app | GTK4 and StatusNotifierItem tray | Native menu bar app |
 | Experimental MDR RFCOMM commands | Linux research tools | Unsupported; decoder remains usable |

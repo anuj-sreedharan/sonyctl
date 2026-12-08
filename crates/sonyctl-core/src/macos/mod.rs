@@ -1,4 +1,6 @@
 //! Native paired-device discovery and control, with optional macOS battery data.
+pub(super) mod power;
+
 use std::{
     ffi::{CStr, CString},
     os::raw::{c_char, c_int},
@@ -144,7 +146,23 @@ pub(crate) async fn connection(mac: &str, connect: bool) -> Result<()> {
     }
 }
 
-pub(crate) async fn battery(mac: &str) -> Result<Option<BatteryReading>> {
+pub(crate) async fn battery(
+    mac: &str,
+    unique_name: Option<&str>,
+) -> Result<Option<BatteryReading>> {
+    let profiler = profiler_battery(mac).await;
+    if matches!(profiler, Ok(Some(_))) {
+        return profiler;
+    }
+    if let Some(name) = unique_name {
+        if let Some(reading) = power::battery(name).await? {
+            return Ok(Some(reading));
+        }
+    }
+    profiler
+}
+
+async fn profiler_battery(mac: &str) -> Result<Option<BatteryReading>> {
     let output = tokio::time::timeout(
         Duration::from_secs(15),
         tokio::process::Command::new("/usr/sbin/system_profiler")

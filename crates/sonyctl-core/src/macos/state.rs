@@ -24,20 +24,26 @@ impl Watcher {
     pub async fn snapshot(&self) -> HeadsetSnapshot {
         let mut snap = HeadsetSnapshot::new(format!("macos://{}", self.mac));
         snap.address = Some(self.mac.clone());
+        let mut unique_name = None;
         match macos::list_devices().await {
-            Ok(devices) => match devices
-                .into_iter()
-                .find(|d| d.address.as_deref() == Some(&self.mac))
-            {
-                Some(device) => snap = device,
-                None => snap.record_error("IOBluetooth", Error::DeviceNotFound(self.mac.clone())),
-            },
+            Ok(devices) => {
+                unique_name = macos::power::unique_name(&devices, &self.mac);
+                match devices
+                    .into_iter()
+                    .find(|d| d.address.as_deref() == Some(&self.mac))
+                {
+                    Some(device) => snap = device,
+                    None => {
+                        snap.record_error("IOBluetooth", Error::DeviceNotFound(self.mac.clone()))
+                    }
+                }
+            }
             Err(e) => snap.record_error("IOBluetooth", e),
         }
         if snap.connected == Some(true) {
-            match macos::battery(&self.mac).await {
+            match macos::battery(&self.mac, unique_name.as_deref()).await {
                 Ok(reading) => snap.battery = reading,
-                Err(e) => snap.record_error("system_profiler", e),
+                Err(e) => snap.record_error("macOS battery", e),
             }
         }
         snap.battery_diagnosis = if snap.battery.is_some() {

@@ -131,6 +131,7 @@ pub enum BatterySource {
     HfpRfcomm,
     SonyVendorProtocol,
     MacOSSystemProfiler,
+    MacOSPowerManagement,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
