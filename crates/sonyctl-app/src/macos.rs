@@ -2,11 +2,13 @@
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sonyctl_core::macos::{find_default_sony_device, DeviceCandidate};
 use sonyctl_core::Watcher;
 use sonyctl_mdr::autoeq;
 use sonyctl_mdr::commands::{AncMode, NcasmState};
@@ -186,6 +188,23 @@ fn update_sound(result: Update) {
     }));
 }
 
+/// How long to let the user answer the Bluetooth permission prompt, which
+/// blocks device discovery on first launch and after reinstalling.
+const PERMISSION_WAIT: Duration = Duration::from_secs(120);
+
+async fn find_headset() -> sonyctl_core::Result<Option<DeviceCandidate>> {
+    let started = Instant::now();
+    loop {
+        match find_default_sony_device().await {
+            Err(error) if started.elapsed() < PERMISSION_WAIT => {
+                tracing::warn!(%error, "waiting for Bluetooth access");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     tracing_subscriber::fmt()
@@ -195,7 +214,7 @@ pub fn run() -> Result<()> {
     let watcher = rt.block_on(async {
         let mac = match cli.mac {
             Some(mac) => mac,
-            None => sonyctl_core::macos::find_default_sony_device().await?
+            None => find_headset().await?
                 .context("No paired Sony headset found. Pair it in System Settings > Bluetooth, or pass --mac")?.mac,
         };
         Ok::<_, anyhow::Error>(Watcher::new(mac).await?)
@@ -258,7 +277,7 @@ pub fn run() -> Result<()> {
     // AppKit must run on the process's main thread.
     unsafe { sonyctl_app_run(action) };
     task.abort();
-    rt.shutdown_timeout(std::time::Duration::from_secs(1));
+    rt.shutdown_timeout(Duration::from_secs(1));
     Ok(())
 }
 
