@@ -15,6 +15,7 @@
 
 pub mod autoeq;
 pub mod commands;
+pub mod dsee;
 pub mod eq;
 pub mod frame;
 pub mod multipoint;

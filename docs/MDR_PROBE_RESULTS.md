@@ -264,3 +264,13 @@ byte is playing.
 Switch results: 0 success, 1 failed, 2 on a call, 3 no A2DP connection,
 4 voice assistant active. Success was verified in both directions on a live
 headset; AAC is the only codec seen live.
+
+## 14. DSEE (2026-12-08)
+
+| request | reply | meaning |
+|---|---|---|
+| `e0 01` | `e1 01 kind` | `00` DSEE HX, `01` DSEE, `02` DSEE Extreme (XM6), `03` DSEE Ultimate |
+| `e2 01` | `e3 01 status` | `00` = can be changed now |
+| `e6 01` | `e7 01 value` | `00` off, `01` on (automatic) |
+| `e8 01 value` | ACK; confirm with `e6 01` | change the setting |
+| `12 03` | `13 03 kind effect` | `00` off, `01` applied, `02` not applicable to the current audio |

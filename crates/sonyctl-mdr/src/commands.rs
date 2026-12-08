@@ -127,6 +127,8 @@ pub enum SessionError {
     Eq(#[from] crate::eq::EqError),
     #[error(transparent)]
     Multipoint(#[from] crate::multipoint::MultipointError),
+    #[error(transparent)]
+    Dsee(#[from] crate::dsee::DseeError),
     #[error("timeout waiting for {what}")]
     Timeout { what: &'static str },
 }
