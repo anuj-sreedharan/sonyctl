@@ -48,6 +48,10 @@ enum Action {
         id: u8,
         bands: Vec<i8>,
     },
+    /// Play audio from another connected device.
+    Switch {
+        address: String,
+    },
     /// Parse an AutoEq file and return its bands to the menu.
     Import {
         path: PathBuf,
@@ -92,6 +96,7 @@ impl Action {
             }),
             Self::Preset { id } => Command::SelectPreset(EqPreset(*id)),
             Self::Bands { id, bands } => Command::SetBands(EqPreset(*id), bands.clone()),
+            Self::Switch { address } => Command::SwitchDevice(address.clone()),
             Self::Replace { id, bands } => Command::ReplaceBands(EqPreset(*id), bands.clone()),
         })
     }
@@ -137,6 +142,15 @@ fn sound_json(state: &SoundState) -> Value {
         "level": state.ncasm.ambient_level,
         "voice": state.ncasm.voice_passthrough,
         "auto": state.ncasm.auto_ambient,
+        "codec": state.codec,
+        "devices": state.devices.iter()
+            .map(|d| json!({
+                "address": d.address,
+                "name": d.name,
+                "playing": d.playing,
+                "class": d.major_class,
+            }))
+            .collect::<Vec<_>>(),
         "eq": state.eq.as_ref().map(|(capability, eq)| json!({
             "preset": eq.preset.0,
             "name": eq.preset.to_string(),

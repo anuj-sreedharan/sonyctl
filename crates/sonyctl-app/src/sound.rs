@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use sonyctl_mdr::commands::{NcasmState, Session, SessionError, MDR_RFCOMM_CHANNEL};
 use sonyctl_mdr::eq::{EqCapability, EqPreset, EqState};
+use sonyctl_mdr::multipoint::Device;
 
 const IDLE_RELEASE: Duration = Duration::from_secs(10);
 
@@ -20,6 +21,9 @@ pub enum Command {
     /// Like `SetBands`, but first reports the curve being overwritten.
     #[cfg(target_os = "macos")]
     ReplaceBands(EqPreset, Vec<i8>),
+    /// Play audio from the connected device with this address.
+    #[cfg(target_os = "macos")]
+    SwitchDevice(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +31,9 @@ pub struct SoundState {
     pub ncasm: NcasmState,
     /// None if the headset has no supported equalizer.
     pub eq: Option<(EqCapability, EqState)>,
+    pub codec: Option<&'static str>,
+    /// Devices currently connected to the headset.
+    pub devices: Vec<Device>,
 }
 
 /// State read after a command, and what went wrong, if anything. Both are
@@ -61,6 +68,9 @@ struct Link {
     session: Session,
     capability: Option<EqCapability>,
     replaced: Option<(EqPreset, Vec<i8>)>,
+    /// Cleared if the headset does not answer codec and device queries, so
+    /// that later commands do not wait for them again.
+    multipoint: bool,
 }
 
 impl Link {
@@ -75,6 +85,7 @@ impl Link {
             session,
             capability,
             replaced: None,
+            multipoint: true,
         })
     }
 
@@ -97,6 +108,17 @@ impl Link {
                     .set_eq(capability, *preset, Some(bands))
                     .map(drop)
             }
+            #[cfg(target_os = "macos")]
+            (Command::SwitchDevice(address), _) => {
+                let devices = self.session.devices()?;
+                match devices
+                    .iter()
+                    .find(|d| d.connected && d.address == *address)
+                {
+                    Some(device) => self.session.switch_to(device),
+                    None => Ok(()), // It disconnected; the new state shows that.
+                }
+            }
             _ => Ok(()),
         }
     }
@@ -107,7 +129,30 @@ impl Link {
             Some(capability) => Some((capability.clone(), self.session.get_eq(capability)?)),
             None => None,
         };
-        Ok(SoundState { ncasm, eq })
+        let (codec, devices) = match self.connections() {
+            Ok(connections) => connections,
+            Err(e @ SessionError::Io(_)) => return Err(e),
+            Err(_) => {
+                self.multipoint = false;
+                Default::default()
+            }
+        };
+        Ok(SoundState {
+            ncasm,
+            eq,
+            codec,
+            devices,
+        })
+    }
+
+    fn connections(&mut self) -> Result<(Option<&'static str>, Vec<Device>), SessionError> {
+        if !self.multipoint {
+            return Ok(Default::default());
+        }
+        let codec = self.session.codec()?;
+        let mut devices = self.session.devices()?;
+        devices.retain(|d| d.connected);
+        Ok((codec, devices))
     }
 }
 

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "macos_icons.h"
 
 // Menu actions are sent to Rust as JSON; see `Action` in macos.rs.
 static void (*actionCallback)(const char *);
@@ -6,44 +7,6 @@ static void (*actionCallback)(const char *);
 static void send_action(NSDictionary *value) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
     if (data) actionCallback([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
-}
-
-// The first of `names` available on this macOS version (several need 13+).
-static NSImage *symbol(NSArray<NSString *> *names) {
-    for (NSString *name in names) {
-        NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-        if (image) return image;
-    }
-    return nil;
-}
-
-// macOS 27 hides symbol images in menus unless an item asks for them. The
-// property is newer than the SDKs we build with, so set it by name.
-static void set_icon(NSMenuItem *item, NSImage *image) {
-    item.image = image;
-    if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")])
-        [item setValue:@1 forKey:@"preferredImageVisibility"]; // NSMenuItemImageVisibilityVisible
-}
-
-static NSImage *preset_icon(int preset) {
-    switch (preset) {
-        case 0x00: return symbol(@[@"circle.slash", @"nosign"]);
-        case 0x20: return symbol(@[@"gamecontroller"]);
-        case 0x30: return symbol(@[@"hifispeaker"]);
-        case 0x31: return symbol(@[@"sparkles"]);
-        case 0x32: return symbol(@[@"bolt"]);
-        case 0x33: return symbol(@[@"leaf"]);
-        default: return symbol(@[@"slider.vertical.3"]);
-    }
-}
-
-static NSImage *battery_icon(NSNumber *percent) {
-    int value = percent.intValue;
-    if (!percent || value <= 10) return symbol(@[@"battery.0"]);
-    if (value <= 35) return symbol(@[@"battery.25"]);
-    if (value <= 60) return symbol(@[@"battery.50", @"battery.100"]);
-    if (value <= 85) return symbol(@[@"battery.75", @"battery.100"]);
-    return symbol(@[@"battery.100"]);
 }
 
 static NSTextField *caption(NSString *text, NSRect frame, NSView *parent) {
@@ -76,6 +39,9 @@ static NSTextField *caption(NSString *text, NSRect frame, NSView *parent) {
 @property NSTextField *eqHint;
 @property NSArray<NSSlider *> *bandSliders;
 @property NSArray<NSTextField *> *bandLabels;
+@property NSMenuItem *codecItem;
+@property NSMenuItem *sourceItem;
+@property NSArray *builtDevices;
 @property NSMenu *autoeqMenu;
 @property NSArray *builtAutoeq;
 @property NSArray *builtPresets;
@@ -130,6 +96,11 @@ static NSDictionary *pendingUpdate;
 }
 - (void)buildSound:(NSMenu *)menu {
     NSInteger first = menu.numberOfItems;
+    self.codecItem = [self item:@"Codec" icon:@[@"waveform"] action:nil menu:menu];
+    self.sourceItem = [self item:@"Playing From" icon:@[@"arrow.triangle.2.circlepath"] action:nil menu:menu];
+    self.sourceItem.enabled = YES;
+    self.sourceItem.submenu = [NSMenu new];
+    self.sourceItem.submenu.autoenablesItems = NO;
     [menu addItem:[NSMenuItem separatorItem]];
     [self item:@"Noise Control" icon:nil action:nil menu:menu];
     NSMenuItem *nc = [self item:@"Noise Cancelling" icon:@[@"waveform.slash", @"waveform.path.badge.minus"] action:@selector(mode:) menu:menu];
@@ -164,6 +135,32 @@ static NSDictionary *pendingUpdate;
     self.levelLabel = caption(@"20", NSMakeRect(216, 6, 24, 14), view);
     self.levelLabel.autoresizingMask = NSViewMinXMargin;
     return view;
+}
+
+#pragma mark Devices
+
+// Connected devices only: the headset cannot play from the others.
+- (void)showDevices {
+    NSString *codec = self.sound[@"codec"];
+    self.codecItem.hidden = ![codec isKindOfClass:[NSString class]];
+    if (!self.codecItem.hidden) self.codecItem.title = [NSString stringWithFormat:@"Codec: %@", codec];
+    NSArray<NSDictionary *> *devices = self.sound[@"devices"];
+    self.sourceItem.hidden = !devices.count;
+    if ([devices isEqual:self.builtDevices]) return;
+    self.builtDevices = devices;
+    self.sourceItem.title = @"Connected Devices";
+    [self.sourceItem.submenu removeAllItems];
+    for (NSDictionary *device in devices) {
+        NSMenuItem *item = [self item:device[@"name"] icon:nil action:@selector(switchDevice:) menu:self.sourceItem.submenu];
+        set_icon(item, device_icon(device[@"name"], [device[@"class"] intValue]));
+        item.representedObject = device[@"address"];
+        if (![device[@"playing"] boolValue]) continue;
+        item.state = NSControlStateValueOn;
+        self.sourceItem.title = [NSString stringWithFormat:@"Playing From: %@", device[@"name"]];
+    }
+}
+- (void)switchDevice:(NSMenuItem *)sender {
+    if (sender.state == NSControlStateValueOff) send_action(@{@"action": @"switch", @"address": sender.representedObject});
 }
 
 #pragma mark Equalizer
@@ -368,6 +365,7 @@ static NSDictionary *pendingUpdate;
     if (sound && self.editing) return;
     for (NSMenuItem *item in self.soundItems) item.hidden = !sound;
     if (!sound) return;
+    [self showDevices];
     for (NSMenuItem *item in self.modeItems)
         item.state = [item.representedObject isEqual:sound[@"mode"]] ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL ambient = [sound[@"mode"] isEqual:@"ambient"];
