@@ -4,11 +4,12 @@ use anyhow::Result;
 use clap::Parser;
 use gtk4::prelude::*;
 use sonyctl_core::Watcher;
-use sonyctl_mdr::commands::{NcasmState, Session};
+use sonyctl_mdr::commands::NcasmState;
+use sonyctl_mdr::eq::EqPreset;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-const MDR_RFCOMM_CHANNEL: u8 = 9;
+use sound::{Command, Sound, SoundState};
 
 mod bridge;
 mod tray;
@@ -88,7 +89,7 @@ fn main() -> Result<()> {
             anyhow::Ok((
                 rx,
                 (
-                    Control::new(control_clone, rt_for_watcher, mac_for_control),
+                    Control::new(control_clone, rt_for_watcher, mac_for_control)?,
                     handle,
                 ),
             ))
@@ -134,21 +135,28 @@ fn main() -> Result<()> {
 pub struct Control {
     pub watcher: Watcher,
     pub rt: Arc<tokio::runtime::Runtime>,
-    pub mac: String,
-    ncasm_tx: watch::Sender<Option<NcasmState>>,
-    pub ncasm_rx: watch::Receiver<Option<NcasmState>>,
+    sound: Sound,
+    pub sound_rx: SoundRx,
 }
 
 impl Control {
-    fn new(watcher: Watcher, rt: Arc<tokio::runtime::Runtime>, mac: String) -> Self {
-        let (ncasm_tx, ncasm_rx) = watch::channel(None);
-        Self {
+    fn new(watcher: Watcher, rt: Arc<tokio::runtime::Runtime>, mac: String) -> Result<Self> {
+        let (tx, sound_rx) = watch::channel(None);
+        // On failure the UI keeps its last-known state.
+        let sound = Sound::start(mac, move |update| {
+            if let Some(error) = update.error {
+                warn!(%error, "sound control failed");
+            }
+            if update.state.is_some() {
+                let _ = tx.send(update.state);
+            }
+        })?;
+        Ok(Self {
             watcher,
             rt,
-            mac,
-            ncasm_tx,
-            ncasm_rx,
-        }
+            sound,
+            sound_rx,
+        })
     }
 
     pub fn connect(&self) {
@@ -178,39 +186,22 @@ impl Control {
         });
     }
 
-    /// Open an MDR session, read current NCASM state, push to the watch.
-    /// Errors are logged and leave the watch value unchanged (so the UI
-    /// keeps its last-known state).
-    pub fn refresh_ncasm(&self) {
-        let mac = self.mac.clone();
-        let tx = self.ncasm_tx.clone();
-        self.rt.spawn_blocking(move || {
-            match Session::open(&mac, MDR_RFCOMM_CHANNEL).and_then(|mut s| s.get_ncasm()) {
-                Ok(state) => {
-                    info!(?state, "NCASM state refreshed");
-                    let _ = tx.send(Some(state));
-                }
-                Err(e) => warn!(error = %e, "refresh_ncasm failed"),
-            }
-        });
+    pub fn refresh_sound(&self) {
+        self.sound.send(Command::Refresh);
     }
 
-    /// Open an MDR session, send SET with the requested state, push the
-    /// confirmed state from the device's notify reply to the watch.
     pub fn set_ncasm(&self, state: NcasmState) {
-        let mac = self.mac.clone();
-        let tx = self.ncasm_tx.clone();
-        self.rt.spawn_blocking(move || {
-            match Session::open(&mac, MDR_RFCOMM_CHANNEL).and_then(|mut s| s.set_ncasm(state)) {
-                Ok(confirmed) => {
-                    info!(?confirmed, "NCASM state set");
-                    let _ = tx.send(Some(confirmed));
-                }
-                Err(e) => warn!(error = %e, ?state, "set_ncasm failed"),
-            }
-        });
+        self.sound.send(Command::SetNcasm(state));
+    }
+
+    pub fn select_eq_preset(&self, preset: EqPreset) {
+        self.sound.send(Command::SelectPreset(preset));
+    }
+
+    pub fn set_eq_bands(&self, preset: EqPreset, bands: Vec<i8>) {
+        self.sound.send(Command::SetBands(preset, bands));
     }
 }
 
 pub type SnapshotRx = watch::Receiver<sonyctl_core::HeadsetSnapshot>;
-pub type NcasmRx = watch::Receiver<Option<NcasmState>>;
+pub type SoundRx = watch::Receiver<Option<SoundState>>;
