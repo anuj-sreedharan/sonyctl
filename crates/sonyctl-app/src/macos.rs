@@ -1,5 +1,6 @@
 //! AppKit owns the main thread; the watcher owns a Tokio worker thread.
 use std::ffi::{c_char, CStr, CString};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
@@ -7,6 +8,7 @@ use clap::Parser;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sonyctl_core::Watcher;
+use sonyctl_mdr::autoeq;
 use sonyctl_mdr::commands::{AncMode, NcasmState};
 use sonyctl_mdr::eq::EqPreset;
 use tokio::sync::mpsc;
@@ -41,13 +43,37 @@ enum Action {
         id: u8,
         bands: Vec<i8>,
     },
+    /// Store an AutoEq curve, reporting the one it overwrites.
+    Replace {
+        id: u8,
+        bands: Vec<i8>,
+    },
+    /// Parse an AutoEq file and return its bands to the menu.
+    Import {
+        path: PathBuf,
+    },
+}
+
+/// AutoEq files are under 1 kB; refuse to load something else by mistake.
+const MAX_IMPORT_BYTES: u64 = 64 * 1024;
+
+fn import(path: &Path) -> Result<Value> {
+    anyhow::ensure!(
+        std::fs::metadata(path)?.len() <= MAX_IMPORT_BYTES,
+        autoeq::ParseError
+    );
+    let bands = autoeq::parse(&String::from_utf8_lossy(&std::fs::read(path)?))?;
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = name.trim_end_matches("FixedBandEQ").trim();
+    let name = if name.is_empty() { "Imported" } else { name };
+    Ok(json!({ "name": name, "bands": bands }))
 }
 
 impl Action {
-    /// The sound command for this action, or None for connection actions.
+    /// The sound command for this action, or None for other actions.
     fn sound(&self) -> Option<Command> {
         Some(match self {
-            Self::Connect | Self::Disconnect => return None,
+            Self::Connect | Self::Disconnect | Self::Import { .. } => return None,
             Self::Refresh => Command::Refresh,
             Self::Anc {
                 mode,
@@ -66,6 +92,7 @@ impl Action {
             }),
             Self::Preset { id } => Command::SelectPreset(EqPreset(*id)),
             Self::Bands { id, bands } => Command::SetBands(EqPreset(*id), bands.clone()),
+            Self::Replace { id, bands } => Command::ReplaceBands(EqPreset(*id), bands.clone()),
         })
     }
 }
@@ -116,9 +143,12 @@ fn sound_json(state: &SoundState) -> Value {
             "custom": eq.preset.is_custom(),
             "bands": eq.bands,
             "limit": capability.limit,
+            "autoeq": autoeq::PROFILES.iter()
+                .map(|p| json!({"name": p.name, "bands": p.bands}))
+                .collect::<Vec<_>>(),
             "frequencies": capability.frequencies,
             "presets": capability.presets.iter()
-                .map(|p| json!({"id": p.0, "name": p.to_string()}))
+                .map(|p| json!({"id": p.0, "name": p.to_string(), "custom": p.is_custom()}))
                 .collect::<Vec<_>>(),
         })),
     })
@@ -128,6 +158,7 @@ fn update_sound(result: Update) {
     update(json!({
         "sound": result.state.as_ref().map(sound_json),
         "soundError": result.error,
+        "replaced": result.replaced.map(|(preset, bands)| json!({"id": preset.0, "bands": bands})),
     }));
 }
 
@@ -180,6 +211,13 @@ pub fn run() -> Result<()> {
                         sound.send(command);
                         continue;
                     }
+                    if let Action::Import { path } = &action {
+                        update(match import(path) {
+                            Ok(profile) => json!({"imported": profile}),
+                            Err(error) => json!({"error": format!("Import failed: {error}")}),
+                        });
+                        continue;
+                    }
                     let result = match action {
                         Action::Connect => watcher.connect_device().await,
                         _ => watcher.disconnect_device().await,
@@ -212,6 +250,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imports_are_named_after_the_file() {
+        let dir = std::env::temp_dir().join(format!("sonyctl-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("Sony WH-1000XM6 FixedBandEQ.txt");
+        let lines: Vec<String> = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+            .iter()
+            .map(|hz| format!("Filter: ON PK Fc {hz} Hz Gain 1.2 dB Q 1.41"))
+            .collect();
+        std::fs::write(&good, lines.join("\n")).unwrap();
+        let bad = dir.join("notes.txt");
+        std::fs::write(&bad, "hello").unwrap();
+        let (good, bad) = (import(&good), import(&bad));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            good.unwrap(),
+            json!({"name": "Sony WH-1000XM6", "bands": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]})
+        );
+        assert!(bad.is_err());
+    }
+
+    #[test]
     fn menu_actions_map_to_sound_commands() {
         let parse = |json| serde_json::from_str::<Action>(json).unwrap().sound();
         assert_eq!(parse(r#"{"action":"connect"}"#), None);
@@ -228,6 +287,10 @@ mod tests {
         assert_eq!(
             parse(r#"{"action":"bands","id":160,"bands":[-6,0,6]}"#),
             Some(Command::SetBands(EqPreset(0xa0), vec![-6, 0, 6]))
+        );
+        assert_eq!(
+            parse(r#"{"action":"replace","id":161,"bands":[1]}"#),
+            Some(Command::ReplaceBands(EqPreset(0xa1), vec![1]))
         );
     }
 }

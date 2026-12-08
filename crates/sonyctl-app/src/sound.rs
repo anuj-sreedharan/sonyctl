@@ -17,6 +17,9 @@ pub enum Command {
     SetNcasm(NcasmState),
     SelectPreset(EqPreset),
     SetBands(EqPreset, Vec<i8>),
+    /// Like `SetBands`, but first reports the curve being overwritten.
+    #[cfg(target_os = "macos")]
+    ReplaceBands(EqPreset, Vec<i8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,8 @@ pub struct SoundState {
 pub struct Update {
     pub state: Option<SoundState>,
     pub error: Option<String>,
+    /// The stored curve a `ReplaceBands` command set out to overwrite.
+    pub replaced: Option<(EqPreset, Vec<i8>)>,
 }
 
 #[derive(Clone)]
@@ -55,6 +60,7 @@ impl Sound {
 struct Link {
     session: Session,
     capability: Option<EqCapability>,
+    replaced: Option<(EqPreset, Vec<i8>)>,
 }
 
 impl Link {
@@ -68,6 +74,7 @@ impl Link {
         Ok(Self {
             session,
             capability,
+            replaced: None,
         })
     }
 
@@ -81,6 +88,15 @@ impl Link {
                 .session
                 .set_eq(capability, *preset, Some(bands))
                 .map(drop),
+            #[cfg(target_os = "macos")]
+            (Command::ReplaceBands(preset, bands), Some(capability)) => {
+                // Selecting the preset makes the headset report its curve.
+                let old = self.session.set_eq(capability, *preset, None)?;
+                self.replaced = Some((*preset, old.bands));
+                self.session
+                    .set_eq(capability, *preset, Some(bands))
+                    .map(drop)
+            }
             _ => Ok(()),
         }
     }
@@ -114,16 +130,24 @@ fn run(mac: &str, commands: &mpsc::Receiver<Command>, notify: impl Fn(Update)) {
 fn execute(mac: &str, link: &mut Option<Link>, command: &Command) -> Update {
     // An idle session may have been dropped by the headset; retry on a new one.
     let mut retry = link.is_some();
+    let mut replaced = None;
     loop {
         let result = attempt(mac, link, command);
         match result {
-            Ok(update) => return update,
+            Ok(mut update) => {
+                update.replaced = replaced.or(update.replaced);
+                return update;
+            }
             Err(error) => {
-                *link = None;
+                // Keep the first reading: a retry may see the new curve.
+                if let Some(old) = link.take().and_then(|link| link.replaced) {
+                    replaced.get_or_insert(old);
+                }
                 if !std::mem::take(&mut retry) {
                     return Update {
                         state: None,
                         error: Some(error.to_string()),
+                        replaced,
                     };
                 }
             }
@@ -144,5 +168,6 @@ fn attempt(mac: &str, link: &mut Option<Link>, command: &Command) -> Result<Upda
     Ok(Update {
         state: Some(link.state()?),
         error,
+        replaced: link.replaced.take(),
     })
 }

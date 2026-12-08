@@ -76,6 +76,8 @@ static NSTextField *caption(NSString *text, NSRect frame, NSView *parent) {
 @property NSTextField *eqHint;
 @property NSArray<NSSlider *> *bandSliders;
 @property NSArray<NSTextField *> *bandLabels;
+@property NSMenu *autoeqMenu;
+@property NSArray *builtAutoeq;
 @property NSArray *builtPresets;
 @property NSDictionary *sound;
 @property BOOL connected;
@@ -145,6 +147,8 @@ static NSDictionary *pendingUpdate;
     self.ambientItems = @[level, self.voiceItem, self.autoItem];
     [menu addItem:[NSMenuItem separatorItem]];
     self.eqItem = [self item:@"Equalizer" icon:@[@"slider.vertical.3"] action:nil menu:menu];
+    // Enable before nesting menus: AppKit leaves grandchildren disabled otherwise.
+    self.eqItem.enabled = YES;
     self.eqItem.submenu = [NSMenu new];
     self.eqItem.submenu.autoenablesItems = NO;
     self.soundItems = [menu.itemArray subarrayWithRange:NSMakeRange(first, menu.numberOfItems - first)];
@@ -173,9 +177,15 @@ static NSDictionary *pendingUpdate;
         item.representedObject = preset[@"id"];
     }
     [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *autoeq = [self item:@"AutoEq" icon:@[@"waveform.path.ecg"] action:nil menu:menu];
+    autoeq.enabled = YES;
+    self.autoeqMenu = autoeq.submenu = [NSMenu new];
+    self.autoeqMenu.autoenablesItems = NO;
+    [menu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *bands = [self item:@"Bands" icon:nil action:nil menu:menu];
     bands.view = [self bandsView:eq];
     self.builtPresets = eq[@"presets"];
+    self.builtAutoeq = nil;
 }
 - (NSView *)bandsView:(NSDictionary *)eq {
     NSArray<NSNumber *> *frequencies = eq[@"frequencies"];
@@ -207,6 +217,95 @@ static NSDictionary *pendingUpdate;
         long value = lround(self.bandSliders[i].doubleValue);
         self.bandLabels[i].stringValue = value ? [NSString stringWithFormat:@"%+ld", value] : @"0";
     }
+}
+
+#pragma mark AutoEq
+
+// The custom preset that AutoEq curves are stored in.
+- (NSNumber *)autoeqSlot {
+    NSNumber *slot = [NSUserDefaults.standardUserDefaults objectForKey:@"autoeqSlot"];
+    for (NSDictionary *preset in self.sound[@"eq"][@"presets"])
+        if ([preset[@"custom"] boolValue] && [preset[@"id"] isEqual:slot]) return slot;
+    return @0xa0;
+}
+- (NSString *)backupKey { return [NSString stringWithFormat:@"autoeqReplaced-%@", self.autoeqSlot]; }
+- (NSArray<NSDictionary *> *)importedProfiles {
+    return [NSUserDefaults.standardUserDefaults arrayForKey:@"autoeqImported"] ?: @[];
+}
+// The AutoEq profile with exactly these bands, if any.
+- (NSDictionary *)profileFor:(NSArray *)bands {
+    for (NSDictionary *profile in [self.sound[@"eq"][@"autoeq"] arrayByAddingObjectsFromArray:self.importedProfiles])
+        if ([profile[@"bands"] isEqual:bands]) return profile;
+    return nil;
+}
+- (void)buildAutoeq:(NSDictionary *)eq {
+    // Rebuilding an open menu disrupts it, so only do so when something changed.
+    BOOL restorable = [NSUserDefaults.standardUserDefaults arrayForKey:self.backupKey] != nil;
+    NSArray *contents = @[eq, self.importedProfiles, self.autoeqSlot, @(restorable)];
+    if ([contents isEqual:self.builtAutoeq]) return;
+    self.builtAutoeq = contents;
+    NSMenu *menu = self.autoeqMenu;
+    [menu removeAllItems];
+    NSDictionary *active = [eq[@"custom"] boolValue] ? [self profileFor:eq[@"bands"]] : nil;
+    for (NSArray *group in @[eq[@"autoeq"], self.importedProfiles]) {
+        for (NSDictionary *profile in group) {
+            NSMenuItem *item = [self item:profile[@"name"] icon:@[group == eq[@"autoeq"] ? @"waveform.path.ecg" : @"doc.text"]
+                                   action:@selector(applyProfile:) menu:menu];
+            item.representedObject = profile[@"bands"];
+            item.state = [profile isEqual:active] ? NSControlStateValueOn : NSControlStateValueOff;
+        }
+        if (group.count) [menu addItem:[NSMenuItem separatorItem]];
+    }
+    [self item:@"Import AutoEq File…" icon:@[@"square.and.arrow.down"] action:@selector(importProfile:) menu:menu];
+    if (self.importedProfiles.count)
+        [self item:@"Remove Imported Profiles" icon:@[@"trash"] action:@selector(removeImported:) menu:menu];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [self item:@"Store In" icon:nil action:nil menu:menu];
+    NSString *slotName = @"Custom";
+    for (NSDictionary *preset in eq[@"presets"]) {
+        if (![preset[@"custom"] boolValue]) continue;
+        NSMenuItem *item = [self item:preset[@"name"] icon:@[@"slider.vertical.3"] action:@selector(chooseSlot:) menu:menu];
+        item.representedObject = preset[@"id"];
+        if ([preset[@"id"] isEqual:self.autoeqSlot]) { item.state = NSControlStateValueOn; slotName = preset[@"name"]; }
+    }
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *restore = [self item:[NSString stringWithFormat:@"Restore Previous %@ Curve", slotName]
+                                icon:@[@"arrow.uturn.backward"] action:@selector(restoreCurve:) menu:menu];
+    restore.enabled = restorable;
+}
+- (void)applyBands:(NSArray *)bands {
+    send_action(@{@"action": @"replace", @"id": self.autoeqSlot, @"bands": bands});
+}
+- (void)applyProfile:(NSMenuItem *)sender { [self applyBands:sender.representedObject]; }
+- (void)chooseSlot:(NSMenuItem *)sender {
+    [NSUserDefaults.standardUserDefaults setObject:sender.representedObject forKey:@"autoeqSlot"];
+    [self showSound];
+}
+- (void)restoreCurve:(id)sender {
+    NSArray *bands = [NSUserDefaults.standardUserDefaults arrayForKey:self.backupKey];
+    if (bands) send_action(@{@"action": @"bands", @"id": self.autoeqSlot, @"bands": bands});
+}
+- (void)importProfile:(id)sender {
+    [NSApp activateIgnoringOtherApps:YES];
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message = @"Choose an AutoEq FixedBandEQ.txt file";
+    if ([panel runModal] == NSModalResponseOK) send_action(@{@"action": @"import", @"path": panel.URL.path});
+}
+- (void)removeImported:(id)sender {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"autoeqImported"];
+    [self showSound];
+}
+- (void)addImported:(NSDictionary *)profile {
+    NSMutableArray *profiles = [self.importedProfiles mutableCopy];
+    if (![profiles containsObject:profile]) [profiles addObject:profile];
+    [NSUserDefaults.standardUserDefaults setObject:profiles forKey:@"autoeqImported"];
+    [self applyBands:profile[@"bands"]];
+}
+// Remember the user's own curve; trying several profiles must not lose it.
+- (void)backUp:(NSDictionary *)replaced {
+    if ([self profileFor:replaced[@"bands"]]) return;
+    [NSUserDefaults.standardUserDefaults setObject:replaced[@"bands"]
+                                            forKey:[NSString stringWithFormat:@"autoeqReplaced-%@", replaced[@"id"]]];
 }
 
 #pragma mark Actions
@@ -283,8 +382,10 @@ static NSDictionary *pendingUpdate;
     self.eqItem.hidden = ![eq isKindOfClass:[NSDictionary class]];
     if (self.eqItem.hidden) return;
     if (![eq[@"presets"] isEqual:self.builtPresets]) [self buildEqualizer:eq];
-    self.eqItem.title = [NSString stringWithFormat:@"Equalizer: %@", eq[@"name"]];
-    self.eqItem.enabled = YES;
+    [self buildAutoeq:eq];
+    NSDictionary *profile = [eq[@"custom"] boolValue] ? [self profileFor:eq[@"bands"]] : nil;
+    self.eqItem.title = profile ? [NSString stringWithFormat:@"Equalizer: %@ – %@", eq[@"name"], profile[@"name"]]
+                                : [NSString stringWithFormat:@"Equalizer: %@", eq[@"name"]];
     for (NSMenuItem *item in self.eqItem.submenu.itemArray)
         item.state = [item.representedObject isEqual:eq[@"preset"]] ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL custom = [eq[@"custom"] boolValue];
@@ -326,6 +427,8 @@ static NSDictionary *pendingUpdate;
 - (void)update:(NSDictionary *)value {
     if (!self.status) { pendingUpdate = value; return; }
     if ([value[@"snapshot"] isKindOfClass:[NSDictionary class]]) [self showSnapshot:value[@"snapshot"]];
+    if ([value[@"replaced"] isKindOfClass:[NSDictionary class]]) [self backUp:value[@"replaced"]];
+    if (value[@"imported"]) [self addImported:value[@"imported"]];
     if (value[@"sound"]) {
         // Null means the headset could not be reached, so its settings are unknown.
         self.sound = [value[@"sound"] isKindOfClass:[NSDictionary class]] ? value[@"sound"] : nil;
