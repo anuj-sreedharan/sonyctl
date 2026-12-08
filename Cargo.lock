@@ -1456,6 +1456,7 @@ dependencies = [
  "glib",
  "gtk4",
  "ksni",
+ "serde",
  "serde_json",
  "sonyctl-core",
  "sonyctl-mdr",

@@ -1,8 +1,62 @@
 #import <AppKit/AppKit.h>
 
-static void (*actionCallback)(int);
+// Menu actions are sent to Rust as JSON; see `Action` in macos.rs.
+static void (*actionCallback)(const char *);
 
-@interface SonyCtlDelegate : NSObject <NSApplicationDelegate>
+static void send_action(NSDictionary *value) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    if (data) actionCallback([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
+}
+
+// The first of `names` available on this macOS version (several need 13+).
+static NSImage *symbol(NSArray<NSString *> *names) {
+    for (NSString *name in names) {
+        NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+        if (image) return image;
+    }
+    return nil;
+}
+
+// macOS 27 hides symbol images in menus unless an item asks for them. The
+// property is newer than the SDKs we build with, so set it by name.
+static void set_icon(NSMenuItem *item, NSImage *image) {
+    item.image = image;
+    if ([item respondsToSelector:NSSelectorFromString(@"setPreferredImageVisibility:")])
+        [item setValue:@1 forKey:@"preferredImageVisibility"]; // NSMenuItemImageVisibilityVisible
+}
+
+static NSImage *preset_icon(int preset) {
+    switch (preset) {
+        case 0x00: return symbol(@[@"circle.slash", @"nosign"]);
+        case 0x20: return symbol(@[@"gamecontroller"]);
+        case 0x30: return symbol(@[@"hifispeaker"]);
+        case 0x31: return symbol(@[@"sparkles"]);
+        case 0x32: return symbol(@[@"bolt"]);
+        case 0x33: return symbol(@[@"leaf"]);
+        default: return symbol(@[@"slider.vertical.3"]);
+    }
+}
+
+static NSImage *battery_icon(NSNumber *percent) {
+    int value = percent.intValue;
+    if (!percent || value <= 10) return symbol(@[@"battery.0"]);
+    if (value <= 35) return symbol(@[@"battery.25"]);
+    if (value <= 60) return symbol(@[@"battery.50", @"battery.100"]);
+    if (value <= 85) return symbol(@[@"battery.75", @"battery.100"]);
+    return symbol(@[@"battery.100"]);
+}
+
+static NSTextField *caption(NSString *text, NSRect frame, NSView *parent) {
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.frame = frame;
+    label.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
+    label.textColor = NSColor.secondaryLabelColor;
+    label.alignment = NSTextAlignmentCenter;
+    [parent addSubview:label];
+    return label;
+}
+
+@interface SonyCtlDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property NSStatusItem *status;
 @property NSMenuItem *nameItem;
 @property NSMenuItem *connectionItem;
@@ -10,82 +64,276 @@ static void (*actionCallback)(int);
 @property NSMenuItem *messageItem;
 @property NSMenuItem *connectItem;
 @property NSMenuItem *disconnectItem;
+// Noise control and equalizer; hidden until the headset reports its settings.
+@property NSArray<NSMenuItem *> *soundItems;
+@property NSArray<NSMenuItem *> *modeItems;
+@property NSArray<NSMenuItem *> *ambientItems;
+@property NSMenuItem *voiceItem;
+@property NSMenuItem *autoItem;
+@property NSSlider *levelSlider;
+@property NSTextField *levelLabel;
+@property NSMenuItem *eqItem;
+@property NSTextField *eqHint;
+@property NSArray<NSSlider *> *bandSliders;
+@property NSArray<NSTextField *> *bandLabels;
+@property NSArray *builtPresets;
+@property NSDictionary *sound;
+@property BOOL connected;
+// A slider change that has not been sent yet; remote updates must not undo it.
+@property BOOL editing;
+// The custom preset whose bands are being dragged, fixed when dragging starts.
+@property NSNumber *editedPreset;
 @end
 
 static SonyCtlDelegate *delegate;
 static NSDictionary *pendingUpdate;
 
 @implementation SonyCtlDelegate
-- (NSMenuItem *)label:(NSString *)title menu:(NSMenu *)menu {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+- (NSMenuItem *)item:(NSString *)title icon:(NSArray *)icon action:(SEL)action menu:(NSMenu *)menu {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+    item.target = action ? self : nil;
+    item.enabled = action != nil;
+    if (icon) set_icon(item, symbol(icon));
     [menu addItem:item];
     return item;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.status = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    self.status.button.title = @"Sony …";
+    self.status.button.image = symbol(@[@"headphones"]);
+    self.status.button.imagePosition = NSImageLeading;
     self.status.button.accessibilityLabel = @"Sony headset status";
     NSMenu *menu = [NSMenu new];
     menu.autoenablesItems = NO;
-    self.nameItem = [self label:@"Sony headset" menu:menu];
-    self.connectionItem = [self label:@"Reading status…" menu:menu];
-    self.batteryItem = [self label:@"Battery: unknown" menu:menu];
-    self.messageItem = [self label:@"" menu:menu];
+    menu.delegate = self;
+    self.nameItem = [self item:@"Sony headset" icon:@[@"headphones"] action:nil menu:menu];
+    self.connectionItem = [self item:@"Reading status…" icon:@[@"dot.radiowaves.left.and.right"] action:nil menu:menu];
+    self.batteryItem = [self item:@"Battery: unknown" icon:@[@"battery.0"] action:nil menu:menu];
+    self.messageItem = [self item:@"" icon:@[@"exclamationmark.triangle"] action:nil menu:menu];
     self.messageItem.hidden = YES;
+    [self buildSound:menu];
     [menu addItem:[NSMenuItem separatorItem]];
-    self.connectItem = [[NSMenuItem alloc] initWithTitle:@"Connect" action:@selector(connect:) keyEquivalent:@""];
-    self.connectItem.target = self;
-    self.disconnectItem = [[NSMenuItem alloc] initWithTitle:@"Disconnect" action:@selector(disconnect:) keyEquivalent:@""];
-    self.disconnectItem.target = self;
+    self.connectItem = [self item:@"Connect" icon:@[@"link"] action:@selector(connect:) menu:menu];
+    self.disconnectItem = [self item:@"Disconnect" icon:@[@"xmark.circle"] action:@selector(disconnect:) menu:menu];
     self.connectItem.enabled = NO;
     self.disconnectItem.enabled = NO;
-    [menu addItem:self.connectItem];
-    [menu addItem:self.disconnectItem];
     [menu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *settings = [[NSMenuItem alloc] initWithTitle:@"Bluetooth Settings…" action:@selector(settings:) keyEquivalent:@""];
-    settings.target = self;
-    [menu addItem:settings];
+    [self item:@"Bluetooth Settings…" icon:@[@"gearshape"] action:@selector(settings:) menu:menu];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"Quit sonyctl" action:@selector(terminate:) keyEquivalent:@"q"];
+    set_icon(quit, symbol(@[@"power"]));
     quit.target = NSApp;
     [menu addItem:quit];
     self.status.menu = menu;
+    [self showSound];
     if (pendingUpdate) { [self update:pendingUpdate]; pendingUpdate = nil; }
 }
-- (void)connect:(id)sender { actionCallback(1); }
-- (void)disconnect:(id)sender { actionCallback(2); }
+- (void)buildSound:(NSMenu *)menu {
+    NSInteger first = menu.numberOfItems;
+    [menu addItem:[NSMenuItem separatorItem]];
+    [self item:@"Noise Control" icon:nil action:nil menu:menu];
+    NSMenuItem *nc = [self item:@"Noise Cancelling" icon:@[@"waveform.slash", @"waveform.path.badge.minus"] action:@selector(mode:) menu:menu];
+    nc.representedObject = @"nc";
+    NSMenuItem *ambient = [self item:@"Ambient Sound" icon:@[@"ear.and.waveform", @"ear"] action:@selector(mode:) menu:menu];
+    ambient.representedObject = @"ambient";
+    NSMenuItem *level = [self item:@"Ambient Level" icon:nil action:nil menu:menu];
+    level.view = [self levelView];
+    self.voiceItem = [self item:@"Focus on Voice" icon:@[@"person.wave.2"] action:@selector(voice:) menu:menu];
+    self.autoItem = [self item:@"Auto Ambient Sound" icon:@[@"wand.and.stars"] action:@selector(autoAmbient:) menu:menu];
+    self.voiceItem.indentationLevel = self.autoItem.indentationLevel = 1;
+    NSMenuItem *off = [self item:@"Off" icon:@[@"circle.slash", @"nosign"] action:@selector(mode:) menu:menu];
+    off.representedObject = @"off";
+    self.modeItems = @[nc, ambient, off];
+    self.ambientItems = @[level, self.voiceItem, self.autoItem];
+    [menu addItem:[NSMenuItem separatorItem]];
+    self.eqItem = [self item:@"Equalizer" icon:@[@"slider.vertical.3"] action:nil menu:menu];
+    self.eqItem.submenu = [NSMenu new];
+    self.eqItem.submenu.autoenablesItems = NO;
+    self.soundItems = [menu.itemArray subarrayWithRange:NSMakeRange(first, menu.numberOfItems - first)];
+}
+- (NSView *)levelView {
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 250, 26)];
+    view.autoresizingMask = NSViewWidthSizable;
+    self.levelSlider = [NSSlider sliderWithValue:20 minValue:1 maxValue:20 target:self action:@selector(levelChanged:)];
+    self.levelSlider.frame = NSMakeRect(44, 3, 168, 20);
+    self.levelSlider.autoresizingMask = NSViewWidthSizable;
+    self.levelSlider.accessibilityLabel = @"Ambient sound level";
+    [view addSubview:self.levelSlider];
+    self.levelLabel = caption(@"20", NSMakeRect(216, 6, 24, 14), view);
+    self.levelLabel.autoresizingMask = NSViewMinXMargin;
+    return view;
+}
+
+#pragma mark Equalizer
+
+- (void)buildEqualizer:(NSDictionary *)eq {
+    NSMenu *menu = self.eqItem.submenu;
+    [menu removeAllItems];
+    for (NSDictionary *preset in eq[@"presets"]) {
+        NSMenuItem *item = [self item:preset[@"name"] icon:nil action:@selector(preset:) menu:menu];
+        set_icon(item, preset_icon([preset[@"id"] intValue]));
+        item.representedObject = preset[@"id"];
+    }
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *bands = [self item:@"Bands" icon:nil action:nil menu:menu];
+    bands.view = [self bandsView:eq];
+    self.builtPresets = eq[@"presets"];
+}
+- (NSView *)bandsView:(NSDictionary *)eq {
+    NSArray<NSNumber *> *frequencies = eq[@"frequencies"];
+    double limit = [eq[@"limit"] doubleValue];
+    const CGFloat column = 32, margin = 14;
+    CGFloat width = margin * 2 + column * frequencies.count;
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, 178)];
+    NSMutableArray *sliders = [NSMutableArray array], *labels = [NSMutableArray array];
+    for (NSUInteger i = 0; i < frequencies.count; i++) {
+        int hz = frequencies[i].intValue;
+        NSString *name = hz >= 1000 ? [NSString stringWithFormat:@"%gk", hz / 1000.0] : [NSString stringWithFormat:@"%d", hz];
+        CGFloat x = margin + column * i;
+        NSSlider *slider = [NSSlider sliderWithValue:0 minValue:-limit maxValue:limit target:self action:@selector(bandChanged:)];
+        slider.vertical = YES;
+        slider.frame = NSMakeRect(x + 5, 42, 22, 112);
+        slider.accessibilityLabel = [NSString stringWithFormat:@"%d hertz", hz];
+        [view addSubview:slider];
+        [sliders addObject:slider];
+        [labels addObject:caption(@"0", NSMakeRect(x, 158, column, 14), view)];
+        caption(name, NSMakeRect(x, 26, column, 14), view);
+    }
+    self.eqHint = caption(@"", NSMakeRect(0, 6, width, 14), view);
+    self.bandSliders = sliders;
+    self.bandLabels = labels;
+    return view;
+}
+- (void)labelBands {
+    for (NSUInteger i = 0; i < self.bandSliders.count; i++) {
+        long value = lround(self.bandSliders[i].doubleValue);
+        self.bandLabels[i].stringValue = value ? [NSString stringWithFormat:@"%+ld", value] : @"0";
+    }
+}
+
+#pragma mark Actions
+
+// Send once the slider settles. Menus track in their own run-loop mode.
+- (void)settle:(SEL)action {
+    self.editing = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:action object:nil];
+    [self performSelector:action withObject:nil afterDelay:0.25 inModes:@[NSRunLoopCommonModes]];
+}
+- (void)levelChanged:(id)sender {
+    self.levelLabel.stringValue = [NSString stringWithFormat:@"%ld", lround(self.levelSlider.doubleValue)];
+    [self settle:@selector(sendLevel)];
+}
+- (void)sendLevel {
+    self.editing = NO;
+    [self change:@{@"level": @(lround(self.levelSlider.doubleValue))}];
+}
+- (void)bandChanged:(id)sender {
+    if (!self.editedPreset) self.editedPreset = self.sound[@"eq"][@"preset"];
+    [self labelBands];
+    [self settle:@selector(sendBands)];
+}
+- (void)sendBands {
+    self.editing = NO;
+    NSNumber *preset = self.editedPreset;
+    self.editedPreset = nil;
+    if (!preset) return;
+    NSMutableArray *bands = [NSMutableArray array];
+    for (NSSlider *slider in self.bandSliders) [bands addObject:@(lround(slider.doubleValue))];
+    send_action(@{@"action": @"bands", @"id": preset, @"bands": bands});
+}
+// Send the current noise-control state with `changes` applied.
+- (void)change:(NSDictionary *)changes {
+    if (!self.sound) return;
+    NSMutableDictionary *state = [self.sound mutableCopy];
+    [state addEntriesFromDictionary:changes];
+    self.sound = state;
+    send_action(@{@"action": @"anc", @"mode": state[@"mode"], @"level": state[@"level"],
+                  @"voice": state[@"voice"], @"auto": state[@"auto"]});
+}
+- (void)mode:(NSMenuItem *)sender { [self change:@{@"mode": sender.representedObject}]; }
+- (void)voice:(NSMenuItem *)sender { [self change:@{@"voice": [NSNumber numberWithBool:sender.state == NSControlStateValueOff]}]; }
+- (void)autoAmbient:(NSMenuItem *)sender { [self change:@{@"auto": [NSNumber numberWithBool:sender.state == NSControlStateValueOff]}]; }
+- (void)preset:(NSMenuItem *)sender { send_action(@{@"action": @"preset", @"id": sender.representedObject}); }
+- (void)connect:(id)sender { send_action(@{@"action": @"connect"}); }
+- (void)disconnect:(id)sender { send_action(@{@"action": @"disconnect"}); }
 - (void)settings:(id)sender {
     [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Bluetooth"]];
 }
+// Pick up changes made on the headset or phone since the menu was last open.
+- (void)menuWillOpen:(NSMenu *)menu {
+    if (self.connected) send_action(@{@"action": @"refresh"});
+}
+
+#pragma mark Updates
+
+- (void)showSound {
+    NSDictionary *sound = self.connected ? self.sound : nil;
+    if (sound && self.editing) return;
+    for (NSMenuItem *item in self.soundItems) item.hidden = !sound;
+    if (!sound) return;
+    for (NSMenuItem *item in self.modeItems)
+        item.state = [item.representedObject isEqual:sound[@"mode"]] ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL ambient = [sound[@"mode"] isEqual:@"ambient"];
+    for (NSMenuItem *item in self.ambientItems) item.hidden = !ambient;
+    self.voiceItem.state = [sound[@"voice"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    self.autoItem.state = [sound[@"auto"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    self.levelSlider.doubleValue = [sound[@"level"] doubleValue];
+    self.levelSlider.enabled = ![sound[@"auto"] boolValue];
+    self.levelLabel.stringValue = [sound[@"level"] stringValue];
+
+    NSDictionary *eq = sound[@"eq"];
+    self.eqItem.hidden = ![eq isKindOfClass:[NSDictionary class]];
+    if (self.eqItem.hidden) return;
+    if (![eq[@"presets"] isEqual:self.builtPresets]) [self buildEqualizer:eq];
+    self.eqItem.title = [NSString stringWithFormat:@"Equalizer: %@", eq[@"name"]];
+    self.eqItem.enabled = YES;
+    for (NSMenuItem *item in self.eqItem.submenu.itemArray)
+        item.state = [item.representedObject isEqual:eq[@"preset"]] ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL custom = [eq[@"custom"] boolValue];
+    for (NSUInteger i = 0; i < self.bandSliders.count; i++) {
+        self.bandSliders[i].doubleValue = [eq[@"bands"][i] doubleValue];
+        self.bandSliders[i].enabled = custom;
+        self.bandSliders[i].alphaValue = custom ? 1 : 0.4;
+    }
+    [self labelBands];
+    self.eqHint.stringValue = custom ? @"Hz" : @"Select a Custom preset to adjust bands";
+}
+- (void)showMessage:(NSString *)message {
+    self.messageItem.title = message;
+    self.messageItem.hidden = NO;
+}
+- (void)showSnapshot:(NSDictionary *)snapshot {
+    NSString *name = snapshot[@"alias"];
+    if (![name isKindOfClass:[NSString class]]) name = snapshot[@"name"];
+    self.nameItem.title = [name isKindOfClass:[NSString class]] ? name : @"Sony headset";
+    id connectedValue = snapshot[@"connected"];
+    BOOL known = [connectedValue isKindOfClass:[NSNumber class]];
+    self.connected = known && [connectedValue boolValue];
+    self.connectionItem.title = known ? (self.connected ? @"Connected" : @"Disconnected") : @"Connection unknown";
+    self.connectItem.enabled = known && !self.connected;
+    self.disconnectItem.enabled = self.connected;
+    NSDictionary *battery = snapshot[@"battery"];
+    NSNumber *percent = [battery isKindOfClass:[NSDictionary class]] ? battery[@"percent"] : nil;
+    self.batteryItem.title = percent ? [NSString stringWithFormat:@"Battery: %@%%", percent] : @"Battery: unavailable";
+    set_icon(self.batteryItem, battery_icon(percent));
+    self.status.button.title = percent ? [NSString stringWithFormat:@" %@%%", percent] : @"";
+    self.status.button.appearsDisabled = !self.connected;
+    self.status.button.toolTip = [NSString stringWithFormat:@"%@ — %@ — %@", self.nameItem.title, self.connectionItem.title, self.batteryItem.title];
+    self.messageItem.hidden = YES;
+    NSArray *errors = snapshot[@"errors"];
+    if ([errors isKindOfClass:[NSArray class]] && errors.count)
+        [self showMessage:errors[0][@"message"] ?: @"Unable to read headset status"];
+    [self showSound];
+}
 - (void)update:(NSDictionary *)value {
     if (!self.status) { pendingUpdate = value; return; }
-    NSDictionary *snapshot = value[@"snapshot"];
-    if ([snapshot isKindOfClass:[NSDictionary class]]) {
-        NSString *name = snapshot[@"alias"];
-        if (![name isKindOfClass:[NSString class]]) name = snapshot[@"name"];
-        self.nameItem.title = [name isKindOfClass:[NSString class]] ? name : @"Sony headset";
-        id connectedValue = snapshot[@"connected"];
-        BOOL known = [connectedValue isKindOfClass:[NSNumber class]];
-        BOOL connected = known && [connectedValue boolValue];
-        self.connectionItem.title = known ? (connected ? @"Connected" : @"Disconnected") : @"Connection unknown";
-        self.connectItem.enabled = known && !connected;
-        self.disconnectItem.enabled = known && connected;
-        NSDictionary *battery = snapshot[@"battery"];
-        NSNumber *percent = [battery isKindOfClass:[NSDictionary class]] ? battery[@"percent"] : nil;
-        self.batteryItem.title = percent ? [NSString stringWithFormat:@"Battery: %@%%", percent] : @"Battery: unavailable";
-        self.status.button.title = percent ? [NSString stringWithFormat:@"Sony %@%%", percent] : (connected ? @"Sony" : @"Sony ○");
-        self.status.button.toolTip = [NSString stringWithFormat:@"%@ — %@ — %@", self.nameItem.title, self.connectionItem.title, self.batteryItem.title];
+    if ([value[@"snapshot"] isKindOfClass:[NSDictionary class]]) [self showSnapshot:value[@"snapshot"]];
+    if (value[@"sound"]) {
+        // Null means the headset could not be reached, so its settings are unknown.
+        self.sound = [value[@"sound"] isKindOfClass:[NSDictionary class]] ? value[@"sound"] : nil;
         self.messageItem.hidden = YES;
-        NSArray *errors = snapshot[@"errors"];
-        if ([errors isKindOfClass:[NSArray class]] && errors.count) {
-            self.messageItem.title = errors[0][@"message"] ?: @"Unable to read headset status";
-            self.messageItem.hidden = NO;
-        }
+        [self showSound];
     }
-    NSString *message = value[@"error"] ?: value[@"message"];
-    if ([message isKindOfClass:[NSString class]]) {
-        self.messageItem.title = message;
-        self.messageItem.hidden = NO;
-    }
+    NSString *message = value[@"error"] ?: value[@"message"] ?: value[@"soundError"];
+    if ([message isKindOfClass:[NSString class]]) [self showMessage:message];
 }
 @end
 
@@ -101,7 +349,7 @@ void sonyctl_app_update(const char *json) {
     }
 }
 
-void sonyctl_app_run(void (*callback)(int)) {
+void sonyctl_app_run(void (*callback)(const char *)) {
     @autoreleasepool {
         actionCallback = callback;
         [NSApplication sharedApplication];

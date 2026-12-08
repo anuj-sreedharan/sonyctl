@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod sound;
+
 #[cfg(target_os = "linux")]
 include!("linux.rs");
 

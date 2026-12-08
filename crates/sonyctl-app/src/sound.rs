@@ -1,0 +1,148 @@
+//! Noise-control and equalizer worker shared by the Linux and macOS apps.
+//!
+//! The headset serves one control session at a time, so a single thread owns
+//! it. The session stays open briefly between commands for responsiveness and
+//! is then released so Sound Connect on a phone can connect.
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use sonyctl_mdr::commands::{NcasmState, Session, SessionError, MDR_RFCOMM_CHANNEL};
+use sonyctl_mdr::eq::{EqCapability, EqPreset, EqState};
+
+const IDLE_RELEASE: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Refresh,
+    SetNcasm(NcasmState),
+    SelectPreset(EqPreset),
+    SetBands(EqPreset, Vec<i8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundState {
+    pub ncasm: NcasmState,
+    /// None if the headset has no supported equalizer.
+    pub eq: Option<(EqCapability, EqState)>,
+}
+
+/// State read after a command, and what went wrong, if anything. Both are
+/// present when a change is rejected but the headset is still reachable.
+#[derive(Debug, Clone, Default)]
+pub struct Update {
+    pub state: Option<SoundState>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Sound(mpsc::Sender<Command>);
+
+impl Sound {
+    /// Start the worker. `notify` runs on the worker thread after each command.
+    pub fn start(mac: String, notify: impl Fn(Update) + Send + 'static) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("sonyctl-sound".into())
+            .spawn(move || run(&mac, &rx, notify))?;
+        Ok(Self(tx))
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.0.send(command);
+    }
+}
+
+struct Link {
+    session: Session,
+    capability: Option<EqCapability>,
+}
+
+impl Link {
+    fn open(mac: &str) -> Result<Self, SessionError> {
+        let mut session = Session::open(mac, MDR_RFCOMM_CHANNEL)?;
+        let capability = match session.eq_capability() {
+            Ok(capability) => Some(capability),
+            Err(e @ SessionError::Io(_)) => return Err(e),
+            Err(_) => None,
+        };
+        Ok(Self {
+            session,
+            capability,
+        })
+    }
+
+    fn apply(&mut self, command: &Command) -> Result<(), SessionError> {
+        match (command, &self.capability) {
+            (Command::SetNcasm(state), _) => self.session.set_ncasm(*state).map(drop),
+            (Command::SelectPreset(preset), Some(capability)) => {
+                self.session.set_eq(capability, *preset, None).map(drop)
+            }
+            (Command::SetBands(preset, bands), Some(capability)) => self
+                .session
+                .set_eq(capability, *preset, Some(bands))
+                .map(drop),
+            _ => Ok(()),
+        }
+    }
+
+    fn state(&mut self) -> Result<SoundState, SessionError> {
+        let ncasm = self.session.get_ncasm()?;
+        let eq = match &self.capability {
+            Some(capability) => Some((capability.clone(), self.session.get_eq(capability)?)),
+            None => None,
+        };
+        Ok(SoundState { ncasm, eq })
+    }
+}
+
+fn run(mac: &str, commands: &mpsc::Receiver<Command>, notify: impl Fn(Update)) {
+    let mut link: Option<Link> = None;
+    loop {
+        let next = if link.is_some() {
+            commands.recv_timeout(IDLE_RELEASE)
+        } else {
+            commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match next {
+            Ok(command) => notify(execute(mac, &mut link, &command)),
+            Err(RecvTimeoutError::Timeout) => link = None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn execute(mac: &str, link: &mut Option<Link>, command: &Command) -> Update {
+    // An idle session may have been dropped by the headset; retry on a new one.
+    let mut retry = link.is_some();
+    loop {
+        let result = attempt(mac, link, command);
+        match result {
+            Ok(update) => return update,
+            Err(error) => {
+                *link = None;
+                if !std::mem::take(&mut retry) {
+                    return Update {
+                        state: None,
+                        error: Some(error.to_string()),
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn attempt(mac: &str, link: &mut Option<Link>, command: &Command) -> Result<Update, SessionError> {
+    let link = match link {
+        Some(link) => link,
+        None => link.insert(Link::open(mac)?),
+    };
+    let error = match link.apply(command) {
+        Ok(()) => None,
+        Err(e @ SessionError::Io(_)) => return Err(e),
+        Err(e) => Some(e.to_string()),
+    };
+    Ok(Update {
+        state: Some(link.state()?),
+        error,
+    })
+}
