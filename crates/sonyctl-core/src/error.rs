@@ -7,12 +7,15 @@ use thiserror::Error;
 /// single failing backend never breaks the whole snapshot.
 #[derive(Debug, Error)]
 pub enum Error {
+    #[cfg(target_os = "linux")]
     #[error("D-Bus error: {0}")]
     Dbus(#[from] zbus::Error),
 
+    #[cfg(target_os = "linux")]
     #[error("D-Bus FDO error: {0}")]
     Fdo(#[from] zbus::fdo::Error),
 
+    #[cfg(target_os = "linux")]
     #[error("zvariant error: {0}")]
     Zvariant(#[from] zvariant::Error),
 

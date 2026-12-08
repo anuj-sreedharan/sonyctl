@@ -1,0 +1,23 @@
+name: Build and test
+on: [push, pull_request]
+jobs:
+  workspace:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libglib2.0-dev libdbus-1-dev pkg-config
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+      - name: Check packaging scripts
+        run: bash -n packaging/install.sh packaging/uninstall.sh
+      - name: Validate macOS bundle metadata
+        if: runner.os == 'macOS'
+        run: plutil -lint packaging/macos/Info.plist

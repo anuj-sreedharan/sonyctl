@@ -16,6 +16,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 zvariant.workspace = true
 

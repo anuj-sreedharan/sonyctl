@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 sonyctl-core = { workspace = true }
+sonyctl-mdr = { workspace = true }
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true
@@ -21,4 +22,6 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 futures-util.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 zvariant.workspace = true

@@ -96,11 +96,21 @@ impl Watcher {
     pub async fn run(
         self,
     ) -> Result<(watch::Receiver<HeadsetSnapshot>, tokio::task::JoinHandle<()>)> {
+        self.run_with_interval(IDLE_POLL).await
+    }
+
+    pub async fn run_with_interval(
+        self,
+        interval: Duration,
+    ) -> Result<(watch::Receiver<HeadsetSnapshot>, tokio::task::JoinHandle<()>)> {
+        if interval.is_zero() {
+            return Err(crate::Error::Unsupported("poll interval must be greater than zero"));
+        }
         let initial = self.snapshot().await;
         let (tx, rx) = watch::channel(initial);
 
         let handle = tokio::spawn(async move {
-            if let Err(e) = self.event_loop(tx).await {
+            if let Err(e) = self.event_loop(tx, interval).await {
                 warn!(error = %e, "watcher event loop ended");
             }
         });
@@ -108,7 +118,7 @@ impl Watcher {
         Ok((rx, handle))
     }
 
-    async fn event_loop(self, tx: watch::Sender<HeadsetSnapshot>) -> Result<()> {
+    async fn event_loop(self, tx: watch::Sender<HeadsetSnapshot>, interval: Duration) -> Result<()> {
         // Subscribe to two streams from BlueZ ObjectManager: InterfacesAdded
         // and InterfacesRemoved. Together with an idle poll, this catches
         // device + Battery1 + adapter changes without explicit per-path
@@ -142,7 +152,7 @@ impl Watcher {
                         let _ = tx.send(snap);
                     }
                 }
-                _ = tokio::time::sleep(IDLE_POLL) => {
+                _ = tokio::time::sleep(interval) => {
                     let snap = self.snapshot().await;
                     let _ = tx.send(snap);
                 }

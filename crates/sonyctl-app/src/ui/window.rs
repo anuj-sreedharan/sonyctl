@@ -23,6 +23,7 @@ use gtk4::{
 use sonyctl_core::{diagnose, HeadsetSnapshot, ProfileKind};
 use sonyctl_mdr::commands::{AncMode, NcasmState};
 
+use super::equalizer::Equalizer;
 use crate::bridge;
 use crate::Control;
 use crate::SnapshotRx;
@@ -193,6 +194,8 @@ pub fn build(app: &Application, mac: String, snap_rx: SnapshotRx, control: Contr
     auto_row.append(&auto_switch);
     outer.append(&auto_row);
 
+    let equalizer = Equalizer::build(&outer, &control);
+
     let refresh_row = GBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
@@ -213,7 +216,7 @@ pub fn build(app: &Application, mac: String, snap_rx: SnapshotRx, control: Contr
     }
     {
         let control = control.clone();
-        refresh_btn.connect_clicked(move |_| control.refresh_ncasm());
+        refresh_btn.connect_clicked(move |_| control.refresh_sound());
     }
 
     // Suppress flag is shared by every widget that programmatically reflects
@@ -314,6 +317,7 @@ pub fn build(app: &Application, mac: String, snap_rx: SnapshotRx, control: Contr
         let _mac = mac.clone();
         let suppress = suppress.clone();
         let ncasm_widgets_for_status = ncasm_widgets.clone();
+        let equalizer = equalizer.clone();
         let refresh_btn_for_status = refresh_btn.clone();
         let control_for_status = control.clone();
         let last_connected: Rc<Cell<Option<bool>>> = Default::default();
@@ -325,13 +329,14 @@ pub fn build(app: &Application, mac: String, snap_rx: SnapshotRx, control: Contr
 
             let connected = snap.connected.unwrap_or(false);
             ncasm_widgets_for_status.set_sensitive(connected);
+            equalizer.set_sensitive(connected);
             refresh_btn_for_status.set_sensitive(connected);
 
-            // Auto-refresh NCASM state on the rising edge of `connected`.
+            // Auto-refresh sound state on the rising edge of `connected`.
             if last_connected.get() != Some(connected) {
                 last_connected.set(Some(connected));
                 if connected {
-                    control_for_status.refresh_ncasm();
+                    control_for_status.refresh_sound();
                 }
             }
         });
@@ -340,9 +345,10 @@ pub fn build(app: &Application, mac: String, snap_rx: SnapshotRx, control: Contr
     {
         let widgets = ncasm_widgets.clone();
         let suppress = suppress.clone();
-        bridge::pump(control.ncasm_rx.clone(), POLL, move |state| {
+        bridge::pump(control.sound_rx.clone(), POLL, move |state| {
             if let Some(s) = state {
-                widgets.apply(*s, &suppress);
+                widgets.apply(s.ncasm, &suppress);
+                equalizer.apply(s.eq.as_ref());
             }
         });
     }

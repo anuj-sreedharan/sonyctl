@@ -52,6 +52,7 @@ pub fn hint(d: BatteryDiagnosis) -> &'static str {
         UPowerNoMatchingDevice => "UPower has no entry; battery is in BlueZ Battery1 only",
         GattBatteryServiceMissing => "GATT Battery Service is absent (XM6 is BR/EDR-only)",
         UnsupportedByCurrentLinuxStack => "no known battery path on this stack",
+        MacOSBatteryUnavailable => "macOS has not reported a battery level for this headset",
         Unknown => "no rule matched — see `sonyctl explain` for trace",
     }
 }

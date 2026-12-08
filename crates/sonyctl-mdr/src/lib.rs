@@ -13,6 +13,10 @@
 //! a discovery effort. The framing is XM3/XM4/XM5-derived; whether it
 //! survives unchanged on XM6 is exactly what `bin/mdr_probe.rs` answers.
 
+pub mod autoeq;
 pub mod commands;
+pub mod dsee;
+pub mod eq;
 pub mod frame;
+pub mod multipoint;
 pub mod rfcomm;

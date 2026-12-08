@@ -1,8 +1,8 @@
 # sonyctl — Architecture
 
 > Greenfield Rust workspace for monitoring & controlling the Sony WH-1000XM6
-> (and similar Bluetooth headsets) on Linux. Pop!_OS 22.04 / GNOME, with a
-> path to Pop!_OS COSMIC later.
+> (and similar Bluetooth headsets) on Linux and macOS. Linux uses BlueZ,
+> UPower, PipeWire and GTK4; macOS uses IOBluetooth and AppKit.
 
 ## Goals (in scope)
 
@@ -13,22 +13,21 @@
   engineering).
 - One CLI binary (`sonyctl`) and one desktop app binary (`sonyctl-app`),
   sharing a single core library.
+- "Tier B" Sony controls for the WH-1000XM6 — noise control and equalizer —
+  over the reverse-engineered MDR protocol in `sonyctl-mdr`.
 - D-Bus event-driven (no polling) where supported by the underlying API.
 
 ## Non-goals (deliberately deferred)
 
-- "Tier B" Sony controls (ANC mode, ambient sound level, EQ, multipoint,
-  button mapping). These require reverse-engineering the Sony control
-  protocol on the WH-1000XM6 SDP UUIDs. Tracked as a separate spike.
+- Other Sony controls (multipoint, button mapping, listening modes).
 - Cross-distro support beyond systemd + PipeWire + BlueZ-experimental.
 - Multiple devices managed concurrently. The CLI/app are scoped to one MAC.
 - `libadwaita` widgets — the host system has libadwaita 1.1 which is older
   than what current `libadwaita-rs` releases target. Plain `gtk4-rs` is used.
   Re-introducing libadwaita is a single dependency upgrade away once the
   baseline GNOME version moves.
-- An automated test suite. The MVP relies on `cargo check` + manual probing
-  against the live BlueZ stack. Test traits + fakes are hooks left in the
-  design; populating them is Phase 2.
+- Automated physical-headset testing. Unit tests cover parsing and validation;
+  hardware behavior still requires manual verification.
 
 ## Workspace layout
 
@@ -229,3 +228,41 @@ GNOME volume widget. We don't replicate it.
 - PipeWire stream auto-switching can fight a manual profile switch when an
   application is actively streaming to the bluez sink. The control layer
   detects this (post-switch state mismatch) and surfaces a hint.
+
+## macOS backend and desktop
+
+Target-specific dependencies keep GTK, D-Bus and Linux RFCOMM out of macOS
+builds. The public `Watcher` interface is shared; macOS selects a separate
+implementation and polls at a configurable interval. A native Objective-C
+bridge links Apple's IOBluetooth framework for paired-device discovery and
+connection control. `system_profiler SPBluetoothDataType -json` supplies
+battery observations when available. Accessory power readings from `pmset -g accps`
+provide a fallback when Bluetooth System Information omits battery data. Because
+`pmset` identifies devices by name, this fallback requires a connected device, a
+unique name in the paired inventory, and a single matching present power source.
+Backend errors remain visible in the
+snapshot, and battery diagnosis uses macOS-specific guidance.
+
+The macOS desktop links AppKit directly. Its menu runs on the main thread;
+Rust performs monitoring and controls off the UI thread. The install script
+creates a menu bar app bundle with Bluetooth usage descriptions and an ad-hoc
+signature. Distribution signing and notarization are separate from this local
+installation workflow.
+
+macOS does not expose the Linux profile/codec control surface. Those operations
+return `Unsupported`.
+
+## Sony sound controls
+
+The headset accepts one MDR session at a time, so both desktop apps send
+commands to a single worker thread (`sonyctl-app/src/sound.rs`) that owns it.
+The worker reads back the full state after every command and closes the session
+after 10 idle seconds so a phone can connect. State refreshes on connection and
+whenever the macOS menu opens.
+
+IOBluetooth delivers RFCOMM callbacks only on the main thread. The macOS
+transport waits on a condition when called from the worker, and pumps the main
+run loop when called from a command-line tool.
+
+CI builds and tests the workspace on Linux, Apple Silicon macOS, and Intel
+macOS. It does not assert physical device access on hosted runners.

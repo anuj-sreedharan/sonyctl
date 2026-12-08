@@ -18,6 +18,8 @@
   be sent with `seq=1` (since the server's ACK was `seq=1`); subsequent
   commands toggle. Frames sent with the wrong seq are silently dropped —
   this trapped us early. `mdr-send --seq 0x01` is the workaround.
+  An ACK carries the sequence number expected next, in both directions, so
+  our ACKs must also flip the received bit.
 
 ## 2. Verified data_type values
 
@@ -29,8 +31,9 @@ Confirmed by observation against the live XM6:
 | `0x01` | ACK | reply |
 | `0x0c` | DATA_MDR / COMMAND_1 | both directions for GET/SET |
 
-`0x0d` (DATA_COMMON) and `0x0e` (DATA_MDR_NO2 / COMMAND_2) are accepted
-syntactically but produce no observed reply on the GETs we tried.
+`0x0e` (DATA_MDR_NO2 / COMMAND_2) carries the second message table, such as
+the device list (§13). `0x0d` (DATA_COMMON) is accepted syntactically but
+produced no observed reply on the GETs we tried.
 
 ## 3. Response shape
 
@@ -48,8 +51,9 @@ reply `[CMD+1, 0x02, …]`.
 
 Every command we send is also acknowledged with a separate
 `data_type=0x01` empty-payload ACK, sent before the data response.
-The headset re-sends the data response a few times (we observed 3×) —
-plausibly its way of compensating for RFCOMM packet loss.
+The headset re-sends a data frame about every 750 ms until it receives a
+correct ACK. (The 3× repeats seen originally were caused by our ACKs echoing
+the sequence number instead of flipping it.)
 
 ## 4. Confirmed GET opcodes (with `data_type=0x0c, seq=1, payload=[CMD, 0x02]`)
 
@@ -111,7 +115,7 @@ NCASM frames travel on `data_type=0x0c`. The 9-byte payload is:
 | V | 5 | `1` / `0` | Voice Passthrough / Focus on Voice |
 | L | 6 | `0x01..0x14` | ambient sound level (1..20) |
 | A | 7 | `1` / `0` | Auto Ambient Sound (adaptive control) |
-| reserved | 8 | `0x00` | always zero |
+| sensitivity | 8 | `0x00` | auto-ambient sensitivity; `0x00` in every capture (see §12) |
 
 Practical mappings (use `P=1` for explicit user actions):
 
@@ -215,3 +219,58 @@ placeholder becomes a real row group:
 …served by a single `tokio` task that holds the RFCOMM channel open and
 proxies SET/GET calls. The control crate (`sonyctl-control` or merged
 into `sonyctl-mdr`) gets the `set_*` / `get_*` methods.
+
+## 11. Equalizer — decoded (2026-12-08)
+
+The XM6 uses EQEBB with sub-byte `0x04` (`PRESET_EQ_AND_ERRORCODE`) on
+`data_type=0x0c`. Captured live:
+
+| request | reply | meaning |
+|---|---|---|
+| `50 04 00` | `51 04 0a 0d 09 (id, name length, name)×9` | 10 bands, 13 steps, 9 presets (names are empty) |
+| `5a 04` | `5b 04 0a (01, Hz u16 BE)×10` | 31, 63, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz |
+| `52 04` | `53 04 E n reasons…` | `E=0` available; reason 0 = call, 1 = demo, 2 = listening mode |
+| `56 04` | `57 04 preset 0a band×10` | current state; band byte = level + 6, level −6..+6 |
+| `58 04 preset 00` | `59 04 …` notify | select a preset |
+| `58 04 preset 0a band×10` | ACK only if the preset is already active | store bands in a custom slot |
+
+Presets: `00` Off, `30` Heavy, `31` Clear, `32` Hard, `33` Soft, `20` Game,
+`a0` Custom, `a1` Custom 1, `a2` Custom 2. Because band changes within the
+active preset are not announced, read the state back to confirm a write.
+
+The reason codes come from public protocol notes and have not been observed
+live.
+
+## 12. NCASM and session notes (2026-12-08)
+
+- The last NCASM byte is the auto-ambient sensitivity; preserve it on writes.
+- Ambient level, voice, and auto are ignored while the mode is Off.
+- Only one MDR session is accepted at a time. While a phone holds it, or during
+  a call, the headset refuses channel 9 or leaves the request unanswered.
+
+## 13. Codec and multipoint (2026-12-08)
+
+| type | request | reply | meaning |
+|---|---|---|---|
+| `0x0c` | `12 02` | `13 02 codec` | `01` SBC, `02` AAC, `10` LDAC, `20` aptX, `21` aptX HD, `30` LC3 |
+| `0x0e` | `36 02` | `37 02 n records… playing` | paired devices |
+| `0x0e` | `3c 01 address` | `3d 01 result address` | play from a connected device |
+
+A device record is a 17-character ASCII address, a status byte (0 = not
+connected), a 3-byte class of device (the second byte holds the major class),
+a name length, and a UTF-8 name. The device whose status equals the trailing
+byte is playing.
+
+Switch results: 0 success, 1 failed, 2 on a call, 3 no A2DP connection,
+4 voice assistant active. Success was verified in both directions on a live
+headset; AAC is the only codec seen live.
+
+## 14. DSEE (2026-12-08)
+
+| request | reply | meaning |
+|---|---|---|
+| `e0 01` | `e1 01 kind` | `00` DSEE HX, `01` DSEE, `02` DSEE Extreme (XM6), `03` DSEE Ultimate |
+| `e2 01` | `e3 01 status` | `00` = can be changed now |
+| `e6 01` | `e7 01 value` | `00` off, `01` on (automatic) |
+| `e8 01 value` | ACK; confirm with `e6 01` | change the setting |
+| `12 03` | `13 03 kind effect` | `00` off, `01` applied, `02` not applicable to the current audio |

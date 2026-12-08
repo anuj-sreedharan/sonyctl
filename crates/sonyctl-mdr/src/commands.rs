@@ -1,11 +1,11 @@
 //! Typed MDR commands for the Sony WH-1000XM6.
 //!
 //! `Session` holds the RFCOMM channel open and tracks the outgoing seq
-//! counter. After `Session::open` performs the INIT handshake, subsequent
-//! commands toggle seq starting at 1 (per `MDR_PROBE_RESULTS.md` §1).
+//! counter: each ACK from the headset carries the seq to use next.
 //!
-//! Currently exposed: `get_ncasm` / `set_ncasm` (ANC + Ambient Sound +
-//! voice passthrough + ambient level + auto ambient). Decoded from an
+//! This module has `get_ncasm` / `set_ncasm` (ANC + Ambient Sound + voice
+//! passthrough + ambient level + auto ambient); `crate::eq` adds the
+//! equalizer. NCASM was decoded from an
 //! Android btsnoop capture of the official Sony Sound Connect app on
 //! 2026-05-02 — see `docs/MDR_PROBE_RESULTS.md` §6.
 
@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
-use crate::frame::{Frame, FrameError, EOF, SOF};
+use crate::frame::{Frame, EOF, SOF};
 use crate::rfcomm::RfcommStream;
 
 const DT_DATA_MDR: u8 = 0x0c;
+const DT_DATA_MDR_NO2: u8 = 0x0e;
 const DT_ACK: u8 = 0x01;
 
 const NCASM_SUB: u8 = 0x19;
@@ -118,181 +119,203 @@ pub enum NcasmError {
 
 #[derive(Debug, Error)]
 pub enum SessionError {
-    #[error("io: {0}")]
+    #[error(transparent)]
     Io(#[from] io::Error),
-    #[error("frame: {0}")]
-    Frame(#[from] FrameError),
     #[error("ncasm: {0}")]
     Ncasm(#[from] NcasmError),
+    #[error(transparent)]
+    Eq(#[from] crate::eq::EqError),
+    #[error(transparent)]
+    Multipoint(#[from] crate::multipoint::MultipointError),
+    #[error(transparent)]
+    Dsee(#[from] crate::dsee::DseeError),
     #[error("timeout waiting for {what}")]
     Timeout { what: &'static str },
 }
 
-/// A long-lived MDR control session. The seq counter alternates 0/1 across
-/// commands; after the INIT handshake (server ACKed seq=1) the first user
-/// command goes with seq=1, the next with seq=0, etc.
+/// RFCOMM channel of the MDR control service on the WH-1000XM6.
+pub const MDR_RFCOMM_CHANNEL: u8 = 9;
+
+/// A long-lived MDR control session. The link is stop-and-wait in both
+/// directions: an ACK carries the sequence number expected next (`seq ^ 1`),
+/// and an unacknowledged frame is re-sent, blocking everything queued after it.
 pub struct Session {
     stream: RfcommStream,
     accum: Vec<u8>,
     /// Seq to use for the *next* outgoing command.
     next_seq: u8,
+    /// Auto-ambient sensitivity (last NCASM byte) as last reported, so that
+    /// writes preserve the value chosen in Sony's app.
+    ncasm_sensitivity: Option<u8>,
 }
 
 impl Session {
-    /// Open a new MDR session: connect on RFCOMM channel `channel`, send
-    /// INIT_REQUEST, drain the ACK + INIT_REPLY. After this returns, the
-    /// session is ready for commands.
+    /// Open a new MDR session: connect on RFCOMM channel `channel` and
+    /// exchange INIT. After this returns, the session is ready for commands.
     pub fn open(mac: &str, channel: u8) -> Result<Self, SessionError> {
-        let stream = RfcommStream::connect(mac, channel, Duration::from_millis(800))?;
+        let stream = RfcommStream::connect(mac, channel, Duration::from_millis(250))?;
         let mut s = Self {
             stream,
             accum: Vec::with_capacity(2048),
             next_seq: 0,
+            ncasm_sensitivity: None,
         };
-
-        // INIT: send seq=0 with payload [0x00, 0x00], expect ACK then a
-        // NORMAL reply. The server's ACK will be seq=1, so our next
-        // command must go with seq=1.
-        let init = Frame::init_request(0);
-        s.stream.write_all(&init.encode())?;
-        // Drain whatever comes in for ~600ms — the official app waits
-        // ~150ms but be defensive.
-        let _ = s.read_until(Duration::from_millis(600), |_| false);
-        s.next_seq = 1;
+        s.request(
+            DT_DATA_MDR,
+            &[0x00, 0x00],
+            |f| f.data_type == DT_DATA_MDR && f.payload.first() == Some(&0x01),
+            Duration::from_millis(3000),
+            "INIT reply",
+        )?;
         Ok(s)
     }
 
-    /// Send a request and wait for a frame matching `accept`. Returns the
-    /// matching frame. ACK frames (data_type=0x01) and frames the predicate
-    /// rejects are buffered/discarded but we keep reading until timeout.
-    fn request(
+    /// Send a request and wait for a frame matching `accept`. Other frames
+    /// are acknowledged and dropped, as is anything that arrives before the
+    /// headset acknowledges the request: it was queued while the session was
+    /// idle and describes an older state.
+    pub(crate) fn request(
         &mut self,
+        data_type: u8,
         payload: &[u8],
         accept: impl Fn(&Frame) -> bool,
         timeout: Duration,
         what: &'static str,
     ) -> Result<Frame, SessionError> {
-        let seq = self.next_seq;
-        self.next_seq ^= 1;
         let f = Frame {
-            data_type: DT_DATA_MDR,
-            seq,
+            data_type,
+            seq: self.next_seq,
             payload: payload.to_vec(),
         };
         self.stream.write_all(&f.encode())?;
 
-        match self.read_until(timeout, accept)? {
-            Some(f) => Ok(f),
-            None => Err(SessionError::Timeout { what }),
-        }
-    }
-
-    /// Read frames from the socket until either `accept` returns true or
-    /// `total` elapses. Returns the matching frame, or None on timeout.
-    /// All frames consumed in the meantime are dropped (we ACK device-
-    /// initiated DATA_MDR frames on the way through to keep the session
-    /// alive).
-    fn read_until(
-        &mut self,
-        total: Duration,
-        accept: impl Fn(&Frame) -> bool,
-    ) -> Result<Option<Frame>, SessionError> {
         let started = Instant::now();
         let mut buf = [0u8; 256];
-        while started.elapsed() < total {
+        let mut acknowledged = false;
+        while started.elapsed() < timeout {
             let n = self.stream.read(&mut buf)?;
-            if n == 0 {
-                continue;
-            }
             self.accum.extend_from_slice(&buf[..n]);
-            while let Some(frame) = self.try_pop_frame()? {
-                // ACK device-initiated non-ACK frames so the headset
-                // doesn't time out the session.
-                if frame.data_type != DT_ACK {
-                    let ack = Frame {
-                        data_type: DT_ACK,
-                        seq: frame.seq,
-                        payload: vec![],
-                    };
-                    let _ = self.stream.write_all(&ack.encode());
+            while let Some(frame) = pop_frame(&mut self.accum) {
+                if frame.data_type == DT_ACK {
+                    acknowledged |= frame.seq == f.seq ^ 1;
+                    self.next_seq = frame.seq;
+                } else {
+                    self.stream.write_all(&Frame::ack(&frame).encode())?;
                 }
-                if accept(&frame) {
-                    return Ok(Some(frame));
+                if acknowledged && accept(&frame) {
+                    return Ok(frame);
                 }
             }
         }
-        Ok(None)
+        Err(SessionError::Timeout { what })
     }
 
-    /// Try to pop one complete frame from the head of `accum`. Returns
-    /// Ok(None) if more bytes are needed.
-    fn try_pop_frame(&mut self) -> Result<Option<Frame>, SessionError> {
-        // Skip leading garbage to first SOF.
-        if let Some(pos) = self.accum.iter().position(|&b| b == SOF) {
-            if pos > 0 {
-                self.accum.drain(..pos);
-            }
-        } else {
-            self.accum.clear();
-            return Ok(None);
-        }
-        let Some(eof_off) = self
-            .accum
-            .iter()
-            .skip(1)
-            .position(|&b| b == EOF)
-            .map(|i| i + 1)
-        else {
-            return Ok(None);
-        };
-        let raw_len = eof_off + 1;
-        match Frame::decode(&self.accum[..raw_len]) {
-            Ok((f, used)) => {
-                self.accum.drain(..used);
-                Ok(Some(f))
-            }
-            Err(FrameError::Short(_)) => Ok(None),
-            Err(e) => {
-                // Bad frame — skip past EOF and keep going.
-                self.accum.drain(..raw_len);
-                Err(e.into())
-            }
-        }
+    /// Send `payload` and return the body of the DATA_MDR reply that starts
+    /// with `[opcode, sub]`.
+    pub(crate) fn call(
+        &mut self,
+        payload: &[u8],
+        reply: [u8; 2],
+        what: &'static str,
+    ) -> Result<Vec<u8>, SessionError> {
+        self.call_typed(DT_DATA_MDR, payload, reply, what)
+    }
+
+    /// Like `call`, for commands in the second message table.
+    pub(crate) fn call_table2(
+        &mut self,
+        payload: &[u8],
+        reply: [u8; 2],
+        what: &'static str,
+    ) -> Result<Vec<u8>, SessionError> {
+        self.call_typed(DT_DATA_MDR_NO2, payload, reply, what)
+    }
+
+    fn call_typed(
+        &mut self,
+        data_type: u8,
+        payload: &[u8],
+        reply: [u8; 2],
+        what: &'static str,
+    ) -> Result<Vec<u8>, SessionError> {
+        self.request(
+            data_type,
+            payload,
+            |f| f.data_type == data_type && f.payload.starts_with(&reply),
+            Duration::from_millis(2000),
+            what,
+        )
+        .map(|f| f.payload)
+    }
+
+    /// Send `payload` and wait only until the headset acknowledges it.
+    pub(crate) fn send(&mut self, payload: &[u8], what: &'static str) -> Result<(), SessionError> {
+        self.request(
+            DT_DATA_MDR,
+            payload,
+            |f| f.data_type == DT_ACK,
+            Duration::from_millis(2000),
+            what,
+        )
+        .map(drop)
     }
 
     pub fn get_ncasm(&mut self) -> Result<NcasmState, SessionError> {
-        let f = self.request(
+        let body = self.call(
             &[OP_NCASM_GET, NCASM_SUB],
-            |f| {
-                f.data_type == DT_DATA_MDR
-                    && f.payload.first() == Some(&OP_NCASM_GET_REPLY)
-                    && f.payload.get(1) == Some(&NCASM_SUB)
-            },
-            Duration::from_millis(1500),
+            [OP_NCASM_GET_REPLY, NCASM_SUB],
             "NCASM GET reply",
         )?;
-        Ok(NcasmState::decode(&f.payload)?)
+        self.ncasm_sensitivity = body.get(8).copied();
+        Ok(NcasmState::decode(&body)?)
     }
 
     pub fn set_ncasm(&mut self, state: NcasmState) -> Result<NcasmState, SessionError> {
-        let payload = state.encode_set();
-        let f = self.request(
-            &payload,
-            |f| {
-                f.data_type == DT_DATA_MDR
-                    && f.payload.first() == Some(&OP_NCASM_NOTIFY)
-                    && f.payload.get(1) == Some(&NCASM_SUB)
-            },
-            Duration::from_millis(2000),
-            "NCASM notify",
-        )?;
-        Ok(NcasmState::decode(&f.payload)?)
+        if self.ncasm_sensitivity.is_none() {
+            self.get_ncasm()?;
+        }
+        let mut payload = state.encode_set();
+        payload[8] = self.ncasm_sensitivity.unwrap_or(0);
+        match self.call(&payload, [OP_NCASM_NOTIFY, NCASM_SUB], "NCASM notify") {
+            Ok(body) => Ok(NcasmState::decode(&body)?),
+            // A write that changes nothing may not be announced.
+            Err(SessionError::Timeout { .. }) => self.get_ncasm(),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Pop the next valid frame from `accum`, discarding garbage and corrupt
+/// frames. Returns None if more bytes are needed.
+fn pop_frame(accum: &mut Vec<u8>) -> Option<Frame> {
+    loop {
+        let start = accum.iter().position(|&b| b == SOF).unwrap_or(accum.len());
+        accum.drain(..start);
+        let end = accum.iter().position(|&b| b == EOF)?;
+        let decoded = Frame::decode(&accum[..=end]);
+        accum.drain(..=end);
+        if let Ok((frame, _)) = decoded {
+            return Some(frame);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pop_frame_skips_garbage_and_waits_for_partial_frames() {
+        let good = Frame::init_request(1);
+        // Noise, a truncated frame, then a valid frame split across two reads.
+        let mut accum = vec![0xaa, SOF, 0x01, EOF];
+        let bytes = good.encode();
+        accum.extend_from_slice(&bytes[..4]);
+        assert_eq!(pop_frame(&mut accum), None);
+        accum.extend_from_slice(&bytes[4..]);
+        assert_eq!(pop_frame(&mut accum), Some(good));
+        assert!(accum.is_empty());
+    }
 
     #[test]
     fn encode_off() {

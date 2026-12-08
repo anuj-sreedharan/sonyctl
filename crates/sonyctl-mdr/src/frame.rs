@@ -13,8 +13,8 @@
 //! - `data_type`: 0x00 = ACK, 0x01 = NORMAL request/response, 0x09 = NCASM
 //!   (noise-cancelling / ambient sound), 0x0c = NCASM_NTFY, etc. Full table
 //!   in the ohm-app docs.
-//! - `seq_num`: alternates 0/1 across requests; the ACK echoes the matching
-//!   sequence number.
+//! - `seq_num`: alternates 0/1 across requests; an ACK carries the sequence
+//!   number expected next (`seq ^ 1`).
 //! - `length`: payload length, big-endian u32.
 //! - `checksum`: byte-sum of (`data_type`, `seq_num`, length bytes, payload),
 //!   mod 256.
@@ -67,6 +67,16 @@ impl Frame {
             data_type: 0x00,
             seq,
             payload: vec![0x00, 0x00],
+        }
+    }
+
+    /// Acknowledge `received`. The ACK carries the *next* expected sequence
+    /// number; echoing the received one makes the headset re-send forever.
+    pub fn ack(received: &Self) -> Self {
+        Self {
+            data_type: 0x01,
+            seq: received.seq ^ 1,
+            payload: vec![],
         }
     }
 
@@ -206,6 +216,13 @@ mod tests {
         let (decoded, consumed) = Frame::decode(&bytes).unwrap();
         assert_eq!(decoded, f);
         assert_eq!(consumed, bytes.len());
+    }
+
+    #[test]
+    fn ack_flips_the_sequence_number() {
+        // Captured from a WH-1000XM6 acknowledging INIT seq=0.
+        let ack = Frame::ack(&Frame::init_request(0));
+        assert_eq!(ack.encode(), [0x3e, 1, 1, 0, 0, 0, 0, 2, 0x3c]);
     }
 
     #[test]
