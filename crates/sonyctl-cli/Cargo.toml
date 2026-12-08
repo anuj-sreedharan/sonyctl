@@ -21,4 +21,6 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 futures-util.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 zvariant.workspace = true

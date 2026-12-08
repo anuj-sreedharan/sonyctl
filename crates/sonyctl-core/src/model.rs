@@ -130,6 +130,7 @@ pub enum BatterySource {
     BlueZGATT,
     HfpRfcomm,
     SonyVendorProtocol,
+    MacOSSystemProfiler,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,6 +151,8 @@ pub enum BatteryDiagnosis {
     /// LE-only device with no GATT Battery Service (out of scope here).
     GattBatteryServiceMissing,
     UnsupportedByCurrentLinuxStack,
+    /// macOS did not publish a battery value for this connected device.
+    MacOSBatteryUnavailable,
     Unknown,
 }
 
