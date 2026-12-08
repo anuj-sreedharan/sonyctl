@@ -44,6 +44,10 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    anyhow::ensure!(
+        cfg!(target_os = "linux"),
+        "MDR channel probing requires the Linux RFCOMM transport"
+    );
     let channels: Vec<u8> = cli
         .channels
         .split(',')
