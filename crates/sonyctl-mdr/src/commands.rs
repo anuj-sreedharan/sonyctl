@@ -18,6 +18,7 @@ use crate::frame::{Frame, EOF, SOF};
 use crate::rfcomm::RfcommStream;
 
 const DT_DATA_MDR: u8 = 0x0c;
+const DT_DATA_MDR_NO2: u8 = 0x0e;
 const DT_ACK: u8 = 0x01;
 
 const NCASM_SUB: u8 = 0x19;
@@ -124,6 +125,8 @@ pub enum SessionError {
     Ncasm(#[from] NcasmError),
     #[error(transparent)]
     Eq(#[from] crate::eq::EqError),
+    #[error(transparent)]
+    Multipoint(#[from] crate::multipoint::MultipointError),
     #[error("timeout waiting for {what}")]
     Timeout { what: &'static str },
 }
@@ -156,6 +159,7 @@ impl Session {
             ncasm_sensitivity: None,
         };
         s.request(
+            DT_DATA_MDR,
             &[0x00, 0x00],
             |f| f.data_type == DT_DATA_MDR && f.payload.first() == Some(&0x01),
             Duration::from_millis(3000),
@@ -170,13 +174,14 @@ impl Session {
     /// idle and describes an older state.
     pub(crate) fn request(
         &mut self,
+        data_type: u8,
         payload: &[u8],
         accept: impl Fn(&Frame) -> bool,
         timeout: Duration,
         what: &'static str,
     ) -> Result<Frame, SessionError> {
         let f = Frame {
-            data_type: DT_DATA_MDR,
+            data_type,
             seq: self.next_seq,
             payload: payload.to_vec(),
         };
@@ -211,9 +216,30 @@ impl Session {
         reply: [u8; 2],
         what: &'static str,
     ) -> Result<Vec<u8>, SessionError> {
+        self.call_typed(DT_DATA_MDR, payload, reply, what)
+    }
+
+    /// Like `call`, for commands in the second message table.
+    pub(crate) fn call_table2(
+        &mut self,
+        payload: &[u8],
+        reply: [u8; 2],
+        what: &'static str,
+    ) -> Result<Vec<u8>, SessionError> {
+        self.call_typed(DT_DATA_MDR_NO2, payload, reply, what)
+    }
+
+    fn call_typed(
+        &mut self,
+        data_type: u8,
+        payload: &[u8],
+        reply: [u8; 2],
+        what: &'static str,
+    ) -> Result<Vec<u8>, SessionError> {
         self.request(
+            data_type,
             payload,
-            |f| f.data_type == DT_DATA_MDR && f.payload.starts_with(&reply),
+            |f| f.data_type == data_type && f.payload.starts_with(&reply),
             Duration::from_millis(2000),
             what,
         )
@@ -223,6 +249,7 @@ impl Session {
     /// Send `payload` and wait only until the headset acknowledges it.
     pub(crate) fn send(&mut self, payload: &[u8], what: &'static str) -> Result<(), SessionError> {
         self.request(
+            DT_DATA_MDR,
             payload,
             |f| f.data_type == DT_ACK,
             Duration::from_millis(2000),

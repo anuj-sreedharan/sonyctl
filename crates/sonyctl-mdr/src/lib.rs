@@ -17,4 +17,5 @@ pub mod autoeq;
 pub mod commands;
 pub mod eq;
 pub mod frame;
+pub mod multipoint;
 pub mod rfcomm;

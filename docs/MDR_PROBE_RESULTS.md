@@ -31,8 +31,9 @@ Confirmed by observation against the live XM6:
 | `0x01` | ACK | reply |
 | `0x0c` | DATA_MDR / COMMAND_1 | both directions for GET/SET |
 
-`0x0d` (DATA_COMMON) and `0x0e` (DATA_MDR_NO2 / COMMAND_2) are accepted
-syntactically but produce no observed reply on the GETs we tried.
+`0x0e` (DATA_MDR_NO2 / COMMAND_2) carries the second message table, such as
+the device list (§13). `0x0d` (DATA_COMMON) is accepted syntactically but
+produced no observed reply on the GETs we tried.
 
 ## 3. Response shape
 
@@ -246,3 +247,20 @@ live.
 - Ambient level, voice, and auto are ignored while the mode is Off.
 - Only one MDR session is accepted at a time. While a phone holds it, or during
   a call, the headset refuses channel 9 or leaves the request unanswered.
+
+## 13. Codec and multipoint (2026-12-08)
+
+| type | request | reply | meaning |
+|---|---|---|---|
+| `0x0c` | `12 02` | `13 02 codec` | `01` SBC, `02` AAC, `10` LDAC, `20` aptX, `21` aptX HD, `30` LC3 |
+| `0x0e` | `36 02` | `37 02 n records… playing` | paired devices |
+| `0x0e` | `3c 01 address` | `3d 01 result address` | play from a connected device |
+
+A device record is a 17-character ASCII address, a status byte (0 = not
+connected), a 3-byte class of device (the second byte holds the major class),
+a name length, and a UTF-8 name. The device whose status equals the trailing
+byte is playing.
+
+Switch results: 0 success, 1 failed, 2 on a call, 3 no A2DP connection,
+4 voice assistant active. Success was verified in both directions on a live
+headset; AAC is the only codec seen live.
