@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- 824 px tile on a 1024 px canvas, per the macOS icon grid. -->
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#ff8a3d"/>
-  <path d="M276 620V536a236 236 0 0 1 472 0v84" fill="none" stroke="#1b1e25" stroke-width="54"/>
-  <rect x="222" y="556" width="112" height="208" rx="46" fill="#1b1e25"/>
-  <rect x="690" y="556" width="112" height="208" rx="46" fill="#1b1e25"/>
-  <g fill="#fff6ea">
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#1b1e25"/>
+  <path d="M276 620V536a236 236 0 0 1 472 0v84" fill="none" stroke="#f3efe6" stroke-width="54"/>
+  <rect x="222" y="556" width="112" height="208" rx="46" fill="#f3efe6"/>
+  <rect x="690" y="556" width="112" height="208" rx="46" fill="#f3efe6"/>
+  <g fill="#ff8a3d">
     <rect x="400" y="580" width="52" height="128" rx="26"/>
     <rect x="486" y="524" width="52" height="240" rx="26"/>
     <rect x="572" y="556" width="52" height="176" rx="26"/>
