@@ -1475,6 +1475,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sonyctl-core",
+ "sonyctl-mdr",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 sonyctl-core = { workspace = true }
+sonyctl-mdr = { workspace = true }
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true

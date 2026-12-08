@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use sonyctl_core::Watcher;
 
 mod render;
+mod sound;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -89,6 +90,10 @@ enum Command {
         mac: String,
         profile: String,
     },
+    /// Show or change noise cancelling / ambient sound.
+    Anc(sound::AncArgs),
+    /// Show or change the equalizer.
+    Eq(sound::EqArgs),
 }
 
 #[tokio::main]
@@ -176,6 +181,8 @@ async fn main() -> Result<()> {
             w.set_profile(&profile).await?;
             println!("Profile set to {profile}.");
         }
+        Command::Anc(args) => sound::anc(args)?,
+        Command::Eq(args) => sound::eq(args)?,
     }
     Ok(())
 }
