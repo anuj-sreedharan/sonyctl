@@ -76,7 +76,7 @@ impl RfcommStream {
             None => Err(io::Error::new(
                 io::ErrorKind::ConnectionRefused,
                 format!(
-                    "headset refused the control channel (IOReturn 0x{:08x}); end any call and close Sound Connect on other devices, then retry",
+                    "headset controls are busy; end any call or close Sound Connect on your phone (0x{:08x})",
                     error as u32
                 ),
             )),

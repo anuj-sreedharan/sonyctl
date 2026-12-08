@@ -1,7 +1,7 @@
 //! WH-1000XM6 equalizer (EQEBB, inquired type `PRESET_EQ_AND_ERRORCODE`).
 //!
 //! The headset advertises its presets, band count and band frequencies; only
-//! advertised presets are ever written. See `docs/MDR_PROBE_RESULTS.md` §7.
+//! advertised presets are ever written. See `docs/MDR_PROBE_RESULTS.md` §11.
 
 use std::time::Duration;
 

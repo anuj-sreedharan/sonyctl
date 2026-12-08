@@ -118,7 +118,7 @@ pub enum NcasmError {
 
 #[derive(Debug, Error)]
 pub enum SessionError {
-    #[error("io: {0}")]
+    #[error(transparent)]
     Io(#[from] io::Error),
     #[error("ncasm: {0}")]
     Ncasm(#[from] NcasmError),
@@ -165,7 +165,9 @@ impl Session {
     }
 
     /// Send a request and wait for a frame matching `accept`. Other frames
-    /// are acknowledged and dropped.
+    /// are acknowledged and dropped, as is anything that arrives before the
+    /// headset acknowledges the request: it was queued while the session was
+    /// idle and describes an older state.
     pub(crate) fn request(
         &mut self,
         payload: &[u8],
@@ -182,16 +184,18 @@ impl Session {
 
         let started = Instant::now();
         let mut buf = [0u8; 256];
+        let mut acknowledged = false;
         while started.elapsed() < timeout {
             let n = self.stream.read(&mut buf)?;
             self.accum.extend_from_slice(&buf[..n]);
             while let Some(frame) = pop_frame(&mut self.accum) {
                 if frame.data_type == DT_ACK {
+                    acknowledged |= frame.seq == f.seq ^ 1;
                     self.next_seq = frame.seq;
                 } else {
                     self.stream.write_all(&Frame::ack(&frame).encode())?;
                 }
-                if accept(&frame) {
+                if acknowledged && accept(&frame) {
                     return Ok(frame);
                 }
             }
