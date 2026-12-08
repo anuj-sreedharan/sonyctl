@@ -94,6 +94,9 @@ enum Command {
     Anc(sound::AncArgs),
     /// Show or change the equalizer.
     Eq(sound::EqArgs),
+    /// Show the codec and the devices paired with the headset, or switch
+    /// playback between connected ones.
+    Devices(sound::DevicesArgs),
 }
 
 #[tokio::main]
@@ -183,6 +186,7 @@ async fn main() -> Result<()> {
         }
         Command::Anc(args) => sound::anc(args)?,
         Command::Eq(args) => sound::eq(args)?,
+        Command::Devices(args) => sound::devices(args)?,
     }
     Ok(())
 }

@@ -68,6 +68,15 @@ fn autoeq_bands(value: &str) -> Result<Vec<i8>> {
     Ok(autoeq::parse(&text)?.to_vec())
 }
 
+#[derive(Args, Debug)]
+pub struct DevicesArgs {
+    #[arg(long)]
+    mac: String,
+    /// Play audio from this connected device (name or address).
+    #[arg(long, value_name = "DEVICE")]
+    switch: Option<String>,
+}
+
 fn open(mac: &str) -> Result<Session> {
     validate_mac(mac)?;
     Ok(Session::open(mac, MDR_RFCOMM_CHANNEL)?)
@@ -145,6 +154,36 @@ pub fn eq(args: EqArgs) -> Result<()> {
         }
     };
     print_eq(&capability, &state);
+    Ok(())
+}
+
+pub fn devices(args: DevicesArgs) -> Result<()> {
+    let mut session = open(&args.mac)?;
+    let mut devices = session.devices()?;
+    if let Some(wanted) = &args.switch {
+        let target = devices
+            .iter()
+            .find(|d| d.name == *wanted || d.address.eq_ignore_ascii_case(wanted))
+            .with_context(|| format!("no paired device named {wanted:?}"))?;
+        anyhow::ensure!(
+            target.connected,
+            "{} is not connected to the headset",
+            target.name
+        );
+        if !target.playing {
+            session.switch_to(target)?;
+            devices = session.devices()?;
+        }
+    }
+    println!("Codec: {}", session.codec()?.unwrap_or("unknown"));
+    for device in devices {
+        let status = match (device.playing, device.connected) {
+            (true, _) => "playing",
+            (_, true) => "connected",
+            _ => "paired",
+        };
+        println!("{}\t{status}\t{}", device.address, device.name);
+    }
     Ok(())
 }
 

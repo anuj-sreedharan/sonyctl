@@ -6,7 +6,7 @@ headphones (and similar Bluetooth headsets).
 ## What you get
 
 - `sonyctl` (CLI) — `probe`, `watch`, `list`, `explain`, `connect`,
-  `disconnect`, `set-profile`, `anc`, `eq`.
+  `disconnect`, `set-profile`, `anc`, `eq`, `devices`.
 - `sonyctl-app` — GTK4 desktop on Linux; native AppKit menu bar app on macOS.
   Battery, connection status, connect/disconnect, noise control, and
   equalizer.
@@ -92,6 +92,8 @@ sonyctl eq --mac AA:BB:CC:DD:EE:FF                       # show preset and bands
 sonyctl eq --mac AA:BB:CC:DD:EE:FF clear
 sonyctl eq --mac AA:BB:CC:DD:EE:FF "custom 1" --bands=4,3,0,0,-1,0,0,1,2,2
 sonyctl eq --mac AA:BB:CC:DD:EE:FF custom --autoeq harman
+sonyctl devices --mac AA:BB:CC:DD:EE:FF                  # codec and paired devices
+sonyctl devices --mac AA:BB:CC:DD:EE:FF --switch "My iPhone"
 ```
 
 `--autoeq` also accepts `harman-bass`, `harman-light`, `neutral`,
@@ -101,6 +103,10 @@ for how the profiles were made and their limits.
 
 `--bands` and `--autoeq` overwrite the curve stored in that custom preset; factory presets
 cannot be changed. Ambient options apply only while ambient sound is on.
+
+`devices --switch`, or Playing From in the macOS app, moves playback between
+devices that are already connected to the headset (multipoint). It is refused
+during a call.
 
 The headset accepts one control session at a time. If its controls are reported
 as busy, end any call or close Sound Connect on your phone. The desktop app
