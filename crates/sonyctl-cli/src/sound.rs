@@ -77,6 +77,14 @@ pub struct DevicesArgs {
     switch: Option<String>,
 }
 
+#[derive(Args, Debug)]
+pub struct DseeArgs {
+    #[arg(long)]
+    mac: String,
+    /// Omit to print the current state.
+    state: Option<Toggle>,
+}
+
 fn open(mac: &str) -> Result<Session> {
     validate_mac(mac)?;
     Ok(Session::open(mac, MDR_RFCOMM_CHANNEL)?)
@@ -184,6 +192,24 @@ pub fn devices(args: DevicesArgs) -> Result<()> {
         };
         println!("{}\t{status}\t{}", device.address, device.name);
     }
+    Ok(())
+}
+
+pub fn dsee(args: DseeArgs) -> Result<()> {
+    let mut session = open(&args.mac)?;
+    let mut dsee = session.dsee()?;
+    if let Some(wanted) = args.state.map(|t| t == Toggle::On) {
+        if dsee.enabled != wanted {
+            session.set_dsee(wanted)?;
+            dsee = session.dsee()?;
+        }
+    }
+    let state = match (dsee.enabled, dsee.active) {
+        (false, _) => "off",
+        (true, true) => "on, active",
+        (true, false) => "on, not active for the current audio",
+    };
+    println!("{}: {state}", dsee.name);
     Ok(())
 }
 

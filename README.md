@@ -6,7 +6,7 @@ headphones (and similar Bluetooth headsets).
 ## What you get
 
 - `sonyctl` (CLI) — `probe`, `watch`, `list`, `explain`, `connect`,
-  `disconnect`, `set-profile`, `anc`, `eq`, `devices`.
+  `disconnect`, `set-profile`, `anc`, `eq`, `dsee`, `devices`.
 - `sonyctl-app` — GTK4 desktop on Linux; native AppKit menu bar app on macOS.
   Battery, connection status, connect/disconnect, noise control, and
   equalizer.
@@ -92,6 +92,7 @@ sonyctl eq --mac AA:BB:CC:DD:EE:FF                       # show preset and bands
 sonyctl eq --mac AA:BB:CC:DD:EE:FF clear
 sonyctl eq --mac AA:BB:CC:DD:EE:FF "custom 1" --bands=4,3,0,0,-1,0,0,1,2,2
 sonyctl eq --mac AA:BB:CC:DD:EE:FF custom --autoeq harman
+sonyctl dsee --mac AA:BB:CC:DD:EE:FF on                  # or: off; omit to show
 sonyctl devices --mac AA:BB:CC:DD:EE:FF                  # codec and paired devices
 sonyctl devices --mac AA:BB:CC:DD:EE:FF --switch "My iPhone"
 ```
