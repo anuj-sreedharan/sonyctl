@@ -45,8 +45,8 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     anyhow::ensure!(
-        cfg!(target_os = "linux"),
-        "MDR channel probing requires the Linux RFCOMM transport"
+        cfg!(any(target_os = "linux", target_os = "macos")),
+        "MDR channel probing requires Linux or macOS"
     );
     let channels: Vec<u8> = cli
         .channels

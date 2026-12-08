@@ -2,16 +2,19 @@
 #[cfg(target_os = "linux")]
 #[path = "rfcomm_linux.rs"]
 mod platform;
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+#[path = "rfcomm_macos.rs"]
+mod platform;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use platform::RfcommStream;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[derive(Debug)]
 pub struct RfcommStream {
     _private: (),
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl RfcommStream {
     pub fn connect(_: &str, _: u8, _: std::time::Duration) -> std::io::Result<Self> {
         Err(unsupported())
@@ -24,15 +27,15 @@ impl RfcommStream {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn unsupported() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::Unsupported,
-        "Sony MDR RFCOMM research controls currently require Linux; macOS supports monitoring and connection controls",
+        "Sony MDR RFCOMM controls require Linux or macOS",
     )
 }
 
-#[cfg(all(test, not(target_os = "linux")))]
+#[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
 mod tests {
     #[test]
     fn unsupported_transport_fails_without_opening_a_socket() {
