@@ -96,6 +96,9 @@ enum Command {
     Eq(sound::EqArgs),
     /// Show or change DSEE upscaling.
     Dsee(sound::DseeArgs),
+    /// Show or change whether you hear your own voice during calls
+    /// (sidetone; "Capture Voice During a Phone Call" in Sound Connect).
+    Sidetone(sound::SidetoneArgs),
     /// Show the codec and the devices paired with the headset, or switch
     /// playback between connected ones.
     Devices(sound::DevicesArgs),
@@ -189,6 +192,7 @@ async fn main() -> Result<()> {
         Command::Anc(args) => sound::anc(args)?,
         Command::Eq(args) => sound::eq(args)?,
         Command::Dsee(args) => sound::dsee(args)?,
+        Command::Sidetone(args) => sound::sidetone(args)?,
         Command::Devices(args) => sound::devices(args)?,
     }
     Ok(())
