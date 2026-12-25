@@ -129,6 +129,8 @@ pub enum SessionError {
     Multipoint(#[from] crate::multipoint::MultipointError),
     #[error(transparent)]
     Dsee(#[from] crate::dsee::DseeError),
+    #[error(transparent)]
+    Sidetone(#[from] crate::sidetone::SidetoneError),
     #[error("timeout waiting for {what}")]
     Timeout { what: &'static str },
 }
@@ -147,6 +149,8 @@ pub struct Session {
     /// Auto-ambient sensitivity (last NCASM byte) as last reported, so that
     /// writes preserve the value chosen in Sony's app.
     ncasm_sensitivity: Option<u8>,
+    /// General-setting slot that holds sidetone, once found.
+    pub(crate) sidetone_slot: Option<u8>,
 }
 
 impl Session {
@@ -159,6 +163,7 @@ impl Session {
             accum: Vec::with_capacity(2048),
             next_seq: 0,
             ncasm_sensitivity: None,
+            sidetone_slot: None,
         };
         s.request(
             DT_DATA_MDR,
