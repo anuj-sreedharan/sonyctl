@@ -28,6 +28,7 @@ no account, no telemetry, no network access.
 | Equalizer presets and custom bands | ✓ | ✓ | ✓ |
 | [AutoEq](docs/AUTOEQ.md) profiles and file import | ✓ | – | ✓ |
 | DSEE upscaling | ✓ | – | ✓ |
+| Hear your own voice during calls (sidetone) | ✓ | – | ✓ |
 | Codec in use, as reported by the headset | ✓ | – | ✓ |
 | Switch playback between connected devices | ✓ | – | ✓ |
 | Audio profile and codec selection | – | ✓ | Linux only |
@@ -99,13 +100,14 @@ sonyctl eq --mac $MAC custom --autoeq harman
 sonyctl eq --mac $MAC "custom 1" --bands=4,3,0,0,-1,0,0,1,2,2
 
 sonyctl dsee --mac $MAC on
+sonyctl sidetone --mac $MAC off               # "Capture Voice During a Phone Call"
 sonyctl devices --mac $MAC --switch "My iPhone"
 ```
 
-`anc`, `eq`, `dsee`, and `devices` print the current state when given only
-`--mac`. Also available: `connect`, `disconnect`, `explain` (why the battery
-level is missing), and `set-profile` (Linux). Run `sonyctl <command> --help`
-for every option.
+`anc`, `eq`, `dsee`, `sidetone`, and `devices` print the current state when
+given only `--mac`. Also available: `connect`, `disconnect`, `explain` (why the
+battery level is missing), and `set-profile` (Linux). Run
+`sonyctl <command> --help` for every option.
 
 ## Good to know
 

@@ -20,3 +20,4 @@ pub mod eq;
 pub mod frame;
 pub mod multipoint;
 pub mod rfcomm;
+pub mod sidetone;

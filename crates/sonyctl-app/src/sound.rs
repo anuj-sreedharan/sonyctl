@@ -10,6 +10,7 @@ use sonyctl_mdr::commands::{NcasmState, Session, SessionError, MDR_RFCOMM_CHANNE
 use sonyctl_mdr::dsee::Dsee;
 use sonyctl_mdr::eq::{EqCapability, EqPreset, EqState};
 use sonyctl_mdr::multipoint::Device;
+use sonyctl_mdr::sidetone::Sidetone;
 
 const IDLE_RELEASE: Duration = Duration::from_secs(10);
 
@@ -27,6 +28,8 @@ pub enum Command {
     SwitchDevice(String),
     #[cfg(target_os = "macos")]
     SetDsee(bool),
+    #[cfg(target_os = "macos")]
+    SetSidetone(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub struct SoundState {
     pub eq: Option<(EqCapability, EqState)>,
     /// None if the headset does not support DSEE.
     pub dsee: Option<Dsee>,
+    /// None if the headset has no sidetone setting.
+    pub sidetone: Option<Sidetone>,
     pub codec: Option<&'static str>,
     /// Devices currently connected to the headset.
     pub devices: Vec<Device>,
@@ -76,8 +81,9 @@ struct Link {
     /// Cleared if the headset does not answer codec and device queries, so
     /// that later commands do not wait for them again.
     multipoint: bool,
-    /// Likewise for DSEE queries.
+    /// Likewise for DSEE and sidetone queries.
     dsee: bool,
+    sidetone: bool,
 }
 
 impl Link {
@@ -94,6 +100,7 @@ impl Link {
             replaced: None,
             multipoint: true,
             dsee: true,
+            sidetone: true,
         })
     }
 
@@ -118,6 +125,8 @@ impl Link {
             }
             #[cfg(target_os = "macos")]
             (Command::SetDsee(enabled), _) => self.session.set_dsee(*enabled),
+            #[cfg(target_os = "macos")]
+            (Command::SetSidetone(enabled), _) => self.session.set_sidetone(*enabled),
             #[cfg(target_os = "macos")]
             (Command::SwitchDevice(address), _) => {
                 let devices = self.session.devices()?;
@@ -147,6 +156,14 @@ impl Link {
                 None
             }
         };
+        let sidetone = match self.sidetone.then(|| self.session.sidetone()).transpose() {
+            Ok(sidetone) => sidetone,
+            Err(e @ SessionError::Io(_)) => return Err(e),
+            Err(_) => {
+                self.sidetone = false;
+                None
+            }
+        };
         let (codec, devices) = match self.connections() {
             Ok(connections) => connections,
             Err(e @ SessionError::Io(_)) => return Err(e),
@@ -159,6 +176,7 @@ impl Link {
             ncasm,
             eq,
             dsee,
+            sidetone,
             codec,
             devices,
         })

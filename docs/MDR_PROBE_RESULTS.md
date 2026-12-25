@@ -274,3 +274,23 @@ headset; AAC is the only codec seen live.
 | `e6 01` | `e7 01 value` | `00` off, `01` on (automatic) |
 | `e8 01 value` | ACK; confirm with `e6 01` | change the setting |
 | `12 03` | `13 03 kind effect` | `00` off, `01` applied, `02` not applicable to the current audio |
+
+## 15. General settings and sidetone (2026-12-25)
+
+The capability manifest's `d1`, `d2`, and `d3` entries are general-setting
+slots. Each names itself, so look a setting up by name rather than by slot.
+On `data_type=0x0c`:
+
+| request | reply | meaning |
+|---|---|---|
+| `d0 slot 00` | `d1 slot type format len subject len summary` | type `00` on/off, `01` list; format `01` = names are keys; `00` = no display language |
+| `d2 slot` | `d3 slot status` | `00` = can be changed now |
+| `d6 slot` | `d7 slot 00 value` | `00` on, `01` off |
+| `d8 slot 00 value` | `d9 slot 00 value` notify | change an on/off setting |
+
+The XM6 reports `d1` `SIDETONE_SETTING` ("Capture Voice During a Phone
+Call" in Sound Connect), `d2` `MULTIPOINT_SETTING`, and `d3`
+`TOUCH_PANEL_SETTING`, all on/off. Slot `d4` is acknowledged but not
+answered. Sidetone was switched in both directions on a live headset.
+Names and layouts follow `mos9527/SonyHeadphonesClient` (`GsRetCapability`,
+`GsSetParamBoolean`).

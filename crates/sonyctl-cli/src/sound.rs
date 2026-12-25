@@ -1,4 +1,4 @@
-//! `sonyctl anc` and `sonyctl eq`. These block on the main thread, which is
+//! `sonyctl anc`, `eq`, and the other sound commands. These block on the main thread, which is
 //! where macOS delivers Bluetooth callbacks.
 use anyhow::{Context, Result};
 use clap::{Args, ValueEnum};
@@ -79,6 +79,14 @@ pub struct DevicesArgs {
 
 #[derive(Args, Debug)]
 pub struct DseeArgs {
+    #[arg(long)]
+    mac: String,
+    /// Omit to print the current state.
+    state: Option<Toggle>,
+}
+
+#[derive(Args, Debug)]
+pub struct SidetoneArgs {
     #[arg(long)]
     mac: String,
     /// Omit to print the current state.
@@ -210,6 +218,20 @@ pub fn dsee(args: DseeArgs) -> Result<()> {
         (true, false) => "on, not active for the current audio",
     };
     println!("{}: {state}", dsee.name);
+    Ok(())
+}
+
+pub fn sidetone(args: SidetoneArgs) -> Result<()> {
+    let mut session = open(&args.mac)?;
+    let mut sidetone = session.sidetone()?;
+    if let Some(wanted) = args.state.map(|t| t == Toggle::On) {
+        if sidetone.enabled != wanted {
+            session.set_sidetone(wanted)?;
+            sidetone = session.sidetone()?;
+        }
+    }
+    let state = if sidetone.enabled { "on" } else { "off" };
+    println!("Capture voice during calls: {state}");
     Ok(())
 }
 
